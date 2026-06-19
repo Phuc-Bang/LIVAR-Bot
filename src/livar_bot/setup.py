@@ -14,6 +14,7 @@ setup(
         ('share/' + package_name, ['package.xml']),
         (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
         (os.path.join('share', package_name, 'urdf'), glob('urdf/*')),
+        (os.path.join('share', package_name, 'config'), glob('config/*')),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -25,6 +26,8 @@ setup(
     entry_points={
         'console_scripts': [
             'motor_node = livar_bot.motor_node:main',
+            'imu_node = livar_bot.imu_node:main',
+            'motor_odom_node = livar_bot.motor_odom_node:main',
         ],
     },
 )

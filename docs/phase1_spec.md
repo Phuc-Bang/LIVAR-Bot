@@ -1,26 +1,26 @@
-# Spec: Phase 1 - Foundation & ROS2 (LIVAR-Bot)
+# Tài liệu Đặc tả: Giai đoạn 1 - Nền tảng & ROS2 (LIVAR-Bot)
 
-## Objective
-Establish the software foundation for **LIVAR-Bot**. This phase focuses on:
-1. Creating the core ROS2 package structure (`livar_bot`).
-2. Implementing the Motor Control Node which subscribes to `/cmd_vel` and controls the L298N motor driver using GPIO pins.
-3. Defining the URDF model of the robot (`livar_bot.urdf.xacro`) and launching `robot_state_publisher` to build the TF tree.
+## 1. Mục tiêu
+Thiết lập nền tảng phần mềm cơ bản cho **LIVAR-Bot**. Giai đoạn này tập trung vào:
+1. Tạo cấu trúc gói (package) ROS2 lõi (`livar_bot`).
+2. Triển khai Node Điều khiển Động cơ (Motor Control Node) đăng ký nhận dữ liệu từ topic `/cmd_vel` và điều khiển mạch cầu L298N qua các chân GPIO.
+3. Định nghĩa mô hình mô tả robot URDF (`livar_bot.urdf.xacro`) và khởi chạy node `robot_state_publisher` để thiết lập cây TF (TF Tree).
 
-## Tech Stack
-- **OS**: Ubuntu 24.04 LTS (on Raspberry Pi 4)
+## 2. Công nghệ sử dụng
+- **Hệ điều hành**: Ubuntu 24.04 LTS (chạy trên Raspberry Pi 4)
 - **Robot Middleware**: ROS2 Jazzy Jalisco
-- **Programming Language**: Python 3.12 (for ROS2 nodes)
-- **Libraries**:
-  - `rclpy` (ROS2 Client Library for Python)
-  - `gpiozero` or `gpiod` (for GPIO control on Ubuntu 24.04)
-- **Robot Description**: URDF, Xacro
+- **Ngôn ngữ lập trình**: Python 3.12 (cho các node ROS2)
+- **Thư viện phụ thuộc**:
+  - `rclpy` (Thư viện client ROS2 cho Python)
+  - `gpiozero` hoặc `gpiod` (để điều khiển chân GPIO trên Ubuntu 24.04)
+- **Mô tả Robot**: URDF, Xacro
 
-## Commands
-- **Create Package**:
+## 3. Các lệnh thực thi
+- **Tạo Gói (Package)**:
   ```bash
   ros2 pkg create --build-type ament_python livar_bot --dependencies rclpy geometry_msgs std_msgs nav_msgs
   ```
-- **Build Package**:
+- **Build Gói**:
   ```bash
   colcon build --packages-select livar_bot
   ```
@@ -28,26 +28,26 @@ Establish the software foundation for **LIVAR-Bot**. This phase focuses on:
   ```powershell
   # Windows Powershell
   install/setup.ps1
-  # Linux Bash (on Raspberry Pi)
+  # Linux Bash (trên Raspberry Pi)
   source install/setup.bash
   ```
-- **Run Motor Node**:
+- **Chạy Motor Node**:
   ```bash
   ros2 run livar_bot motor_node
   ```
-- **Run Launch File**:
+- **Khởi chạy file Launch**:
   ```bash
   ros2 launch livar_bot robot_state_publisher.launch.py
   ```
-- **Run Tests**:
+- **Chạy kiểm thử (colcon)**:
   ```bash
   colcon test --packages-select livar_bot
   ```
 
-## Project Structure
+## 4. Cấu trúc dự án
 ```
 livar_bot/
-├── CMakeLists.txt (if using C++ or hybrid)
+├── CMakeLists.txt (nếu dùng C++ hoặc lai C++/Python)
 ├── package.xml
 ├── setup.py
 ├── setup.cfg
@@ -60,17 +60,17 @@ livar_bot/
 ├── urdf/
 │   └── livar_bot.urdf.xacro
 ├── config/
-│   └── (future configuration files)
+│   └── (các tệp cấu hình trong tương lai)
 └── test/
     ├── test_gpio_wrapper.py
     └── test_motor_node.py
 ```
 
-## Code Style
-- **Python**: PEP 8 compliance, clear type hints where applicable.
-- **ROS2 Nodes**: Follow standard ROS2 Python style conventions.
-- **GPIO Wrapper**: Use a hardware abstraction layer (HAL) for GPIO to allow running/testing on Windows (non-Pi) development environments.
-- **Example Snippet**:
+## 5. Quy chuẩn viết code (Code Style)
+- **Python**: Tuân thủ chuẩn PEP 8, có chú thích kiểu dữ liệu (type hints) rõ ràng.
+- **ROS2 Nodes**: Tuân thủ các quy ước viết code Python tiêu chuẩn của ROS2.
+- **GPIO Wrapper**: Sử dụng một lớp phần cứng ảo (Hardware Abstraction Layer - HAL) cho GPIO để cho phép chạy và kiểm thử trên môi trường Windows (không có board Pi thực tế).
+- **Ví dụ code mẫu**:
   ```python
   class GPIOWrapper:
       def __init__(self, use_mock: bool = False):
@@ -82,42 +82,42 @@ livar_bot/
               self.gpiozero = None
 
       def set_pwm(self, pin: int, value: float) -> None:
-          """value: 0.0 (stop) to 1.0 (full speed)"""
+          """value: 0.0 (dừng) đến 1.0 (tốc độ tối đa)"""
           if self.use_mock:
-              print(f"[MOCK GPIO] Set PWM on pin {pin} to {value:.2f}")
+              print(f"[MOCK GPIO] Set PWM trên chân {pin} thành {value:.2f}")
           else:
-              # actual gpiozero implementation
+              # triển khai thực tế bằng gpiozero
               pass
   ```
 
-## Testing Strategy
-- **Framework**: `pytest` integrated with ROS2 colcon test.
-- **Mocking**: Mock the physical GPIO pin outputs to verify motor commands are translated correctly to PWM and Direction signals.
-- **Tests**:
-  - `test_gpio_wrapper.py`: Verify helper wrapper translates abstract motor commands (e.g., speed, direction) to physical pin states.
-  - `test_motor_node.py`: Publish `/cmd_vel` messages to a mock node and verify it calls the GPIO wrapper with the expected values.
+## 6. Chiến lược kiểm thử (Testing)
+- **Framework**: Tích hợp `pytest` vào trình chạy kiểm thử colcon của ROS2.
+- **Giả lập (Mocking)**: Giả lập trạng thái đầu ra của các chân GPIO vật lý để xác nhận lệnh vận tốc điều khiển động cơ đã được chuyển dịch chính xác sang xung PWM và tín hiệu Hướng (Direction).
+- **Các ca kiểm thử**:
+  - `test_gpio_wrapper.py`: Xác nhận lớp wrapper chuyển đổi chính xác các lệnh động cơ trừu tượng (như tốc độ, hướng) thành trạng thái các chân GPIO vật lý.
+  - `test_motor_node.py`: Publish bản tin `/cmd_vel` tới node giả lập và kiểm tra xem node có gọi hàm trong GPIO wrapper với giá trị tương ứng hay không.
 
-## Boundaries
-- **Always**:
-  - Keep separate files for GPIO interface and ROS2 logic to allow local testing on PC.
-  - Check for existing ROS2 installation before building.
-  - Standardize coordinate frames using REP-103/REP-105 (x: forward, y: left, z: up).
-- **Ask First**:
-  - Modifying base package dependencies in `package.xml`.
-  - Changing Pin assignments for the L298N driver.
-- **Never**:
-  - Hardcode physical GPIO pin numbers inside the ROS2 node logic (keep them in a config file or node parameters).
-  - Directly import hardware-specific packages (like `RPi.GPIO` or `gpiozero`) without mock fallbacks for local test runs.
+## 7. Ràng buộc & Biên giới (Boundaries)
+- **Luôn thực hiện**:
+  - Tách riêng tệp logic điều khiển GPIO và logic ROS2 để có thể chạy thử cục bộ trên máy tính lập trình.
+  - Kiểm tra xem ROS2 đã được cài đặt và thiết lập môi trường trước khi build.
+  - Chuẩn hóa hệ tọa độ theo tiêu chuẩn ROS REP-103/REP-105 (X: tiến, Y: trái, Z: lên).
+- **Cần hỏi ý kiến trước**:
+  - Sửa đổi các thư viện phụ thuộc lõi trong `package.xml`.
+  - Thay đổi cấu hình gán chân GPIO cho mạch L298N.
+- **Không bao giờ làm**:
+  - Ghi cứng số chân GPIO vật lý trong code logic node ROS2 (hãy lưu chúng trong file config hoặc ROS2 parameters).
+  - Import trực tiếp các thư viện đặc thù của Raspberry Pi (như `RPi.GPIO` hoặc `gpiozero`) mà không có cơ chế Mock dự phòng khi chạy thử trên PC.
 
-## Success Criteria
-- [ ] ROS2 package `livar_bot` builds successfully with `colcon build`.
-- [ ] Motor node subscribes to `/cmd_vel` and translates linear/angular velocity to PWM & Direction signals for left and right motors.
-- [ ] Mock tests for the motor node pass on local PC.
-- [ ] URDF file `livar_bot.urdf.xacro` defines the required frames: `base_link`, `laser_frame`, `camera_link`, `imu_link`.
-- [ ] Launch file successfully executes `robot_state_publisher` and broadcasts the static transforms.
-- [ ] TF tree is validated using `tf2_tools` showing map -> odom -> base_link -> laser_frame / camera_link / imu_link.
+## 8. Tiêu chí thành công
+- [ ] Gói ROS2 `livar_bot` được build thành công bằng lệnh `colcon build`.
+- [ ] Motor node đăng ký nhận kênh `/cmd_vel` thành công và chuyển đổi vận tốc tuyến tính/góc quay sang PWM & Hướng cho cả bánh trái và bánh phải.
+- [ ] Toàn bộ các ca kiểm thử giả lập cho motor node vượt qua thành công trên PC lập trình cục bộ.
+- [ ] Tệp URDF `livar_bot.urdf.xacro` định nghĩa đủ các hệ tọa độ: `base_link`, `laser_frame`, `camera_link`, `imu_link`.
+- [ ] File launch khởi chạy thành công `robot_state_publisher` và quảng bá các liên kết tĩnh tĩnh (transforms).
+- [ ] Cây TF được kiểm tra thành công bằng `tf2_tools` hiển thị đúng cấu trúc liên kết: map -> odom -> base_link -> laser_frame / camera_link / imu_link.
 
-## Open Questions
-- What are the physical GPIO pin numbers used for ENA, ENB, IN1, IN2, IN3, IN4?
-- What is the wheelbase distance and wheel radius for the robot? (Required for URDF and kinematics)
-- Do we want a launch file that launches BOTH the motor node and the robot state publisher?
+## 9. Câu hỏi cần giải đáp
+- Số chân GPIO thực tế được đấu nối cho ENA, ENB, IN1, IN2, IN3, IN4 là gì?
+- Khoảng cách trục bánh xe (wheelbase) và bán kính bánh xe thực tế của robot là bao nhiêu? (Cần thiết cho URDF và tính toán động học)
+- Bạn có muốn tạo một tệp launch khởi chạy chung cả node động cơ và node robot state publisher cùng lúc không?
