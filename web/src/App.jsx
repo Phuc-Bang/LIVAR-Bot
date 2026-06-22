@@ -1,0 +1,192 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import MapView from './components/MapView';
+import CameraView from './components/CameraView';
+import VirtualJoystick from './components/VirtualJoystick';
+import TelemetryPanel from './components/TelemetryPanel';
+
+export default function App() {
+  const [connected, setConnected] = useState(false);
+  
+  // Telemetry states
+  const [robotPose, setRobotPose] = useState({ x: 0.0, y: 0.0, theta: 0.0 });
+  const [velocity, setVelocity] = useState({ linear: 0.0, angular: 0.0 });
+  const [lidarEmergency, setLidarEmergency] = useState(false);
+  const [yoloEmergency, setYoloEmergency] = useState(false);
+  const [yoloDetections, setYoloDetections] = useState([]);
+  const [lidarScan, setLidarScan] = useState([]);
+  
+  // Map states
+  const [mapData, setMapData] = useState([]);
+  const [mapInfo, setMapInfo] = useState(null);
+  
+  // Clean state
+  const [isCleaning, setIsCleaning] = useState(false);
+
+  // Mock Pi telemetry
+  const [cpuTemp, setCpuTemp] = useState(41);
+  const [batteryLevel, setBatteryLevel] = useState(98);
+
+  const wsRef = useRef(null);
+
+  // Establish WebSocket connection
+  useEffect(() => {
+    let socketUrl = `ws://${window.location.host}/api/ws`;
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      socketUrl = 'ws://localhost:8000/api/ws';
+    }
+
+    const connectWs = () => {
+      console.log('Connecting to WebSocket:', socketUrl);
+      const ws = new WebSocket(socketUrl);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        console.log('WebSocket connected');
+        setConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          
+          if (msg.type === 'telemetry') {
+            if (msg.robot_pose) setRobotPose(msg.robot_pose);
+            if (msg.velocity) setVelocity(msg.velocity);
+            if (msg.lidar_emergency !== undefined) setLidarEmergency(msg.lidar_emergency);
+            if (msg.yolo_emergency !== undefined) setYoloEmergency(msg.yolo_emergency);
+            if (msg.yolo_detections) setYoloDetections(msg.yolo_detections);
+            if (msg.lidar_scan) setLidarScan(msg.lidar_scan);
+            if (msg.cpu_temp) setCpuTemp(msg.cpu_temp);
+            if (msg.battery_level) setBatteryLevel(msg.battery_level);
+            if (msg.is_cleaning !== undefined) setIsCleaning(msg.is_cleaning);
+          } else if (msg.type === 'map') {
+            if (msg.map_data) setMapData(msg.map_data);
+            if (msg.map_info) setMapInfo(msg.map_info);
+          }
+        } catch (e) {
+          console.error('Error parsing WS message:', e);
+        }
+      };
+
+      ws.onclose = () => {
+        console.log('WebSocket disconnected, reconnecting in 2s...');
+        setConnected(false);
+        setTimeout(connectWs, 2000);
+      };
+
+      ws.onerror = (err) => {
+        console.error('WebSocket error:', err);
+      };
+    };
+
+    connectWs();
+
+    // Slow simulation of Pi specs updating
+    const interval = setInterval(() => {
+      setCpuTemp(prev => Math.max(38, Math.min(65, prev + (Math.random() - 0.5) * 2)));
+      setBatteryLevel(prev => Math.max(10, prev - (Math.random() > 0.8 ? 1 : 0)));
+    }, 5000);
+
+    return () => {
+      if (wsRef.current) wsRef.current.close();
+      clearInterval(interval);
+    };
+  }, []);
+
+  // Send teleop command to WebSocket
+  const sendTeleop = useCallback((linear, angular) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'teleop',
+        linear: parseFloat(linear),
+        angular: parseFloat(angular)
+      }));
+    }
+  }, []);
+
+  // Send autonomous clean command
+  const toggleClean = () => {
+    const nextCleaning = !isCleaning;
+    setIsCleaning(nextCleaning);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: 'clean',
+        action: nextCleaning ? 'start' : 'stop'
+      }));
+    }
+  };
+
+  return (
+    <div className="dashboard-container">
+      {/* Top Header Row */}
+      <header className="header">
+        <div className="brand">
+          <span className="brand-logo">🤖</span>
+          <div>
+            <h1>LIVAR-Bot</h1>
+            <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>CONTROL BOARD</span>
+          </div>
+        </div>
+        
+        <div className="status-bar">
+          <div className="status-item">
+            <span>CPU:</span>
+            <span style={{ color: cpuTemp > 60 ? 'var(--color-coral)' : 'white' }}>
+              {cpuTemp.toFixed(0)}°C
+            </span>
+          </div>
+          <div className="status-item">
+            <span>PIN:</span>
+            <span style={{ color: batteryLevel < 20 ? 'var(--color-coral)' : 'white' }}>
+              {batteryLevel}%
+            </span>
+          </div>
+          <div className="status-item">
+            <span className={`status-indicator ${connected ? 'connected' : 'disconnected'}`}></span>
+            <span>{connected ? 'CONNECTED' : 'DISCONNECTED'}</span>
+          </div>
+        </div>
+      </header>
+
+      {/* Bento Grid Content */}
+      <div className="bento-grid">
+        {/* Row 1: Map (col-8) + Telemetry (col-4) */}
+        <MapView 
+          robotPose={robotPose} 
+          mapData={mapData} 
+          mapInfo={mapInfo} 
+          lidarScan={lidarScan} 
+        />
+        
+        <TelemetryPanel 
+          telemetry={{ robot_pose: robotPose, velocity: velocity }} 
+          yoloDetections={yoloDetections}
+          isEmergency={lidarEmergency}
+          hasYoloEmergency={yoloEmergency}
+        />
+
+        {/* Row 2: Camera (col-6) + Joystick (col-4) + Auto Action (col-2) */}
+        <CameraView 
+          isEmergency={lidarEmergency}
+          hasYoloEmergency={yoloEmergency}
+        />
+        
+        <VirtualJoystick onMove={sendTeleop} />
+        
+        <div className="bento-card col-2" style={{ justifyContent: 'center' }}>
+          <div className="card-header" style={{ marginBottom: '8px' }}>
+            <div className="card-title">Chế độ</div>
+          </div>
+          <button 
+            className={`action-button ${isCleaning ? 'danger' : 'primary'}`}
+            onClick={toggleClean}
+            style={{ height: '80px', display: 'flex', flexDirection: 'column', gap: '8px' }}
+          >
+            <span style={{ fontSize: '20px' }}>{isCleaning ? '⏹️' : '▶️'}</span>
+            <span>{isCleaning ? 'DỪNG LẠI' : 'TỰ ĐỘNG'}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

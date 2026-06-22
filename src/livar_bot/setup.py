@@ -4,18 +4,39 @@ from glob import glob
 
 package_name = 'livar_bot'
 
+def get_web_files():
+    data_files = []
+    # Path from setup.py to web/dist
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    web_dist_dir = os.path.abspath(os.path.join(current_dir, '..', '..', 'web', 'dist'))
+    if not os.path.exists(web_dist_dir):
+        return data_files
+        
+    for root, dirs, files in os.walk(web_dist_dir):
+        rel_path = os.path.relpath(root, os.path.join(web_dist_dir, '..'))
+        install_dir = os.path.join('share', package_name, 'web', rel_path)
+        file_list = [os.path.join(root, f) for f in files]
+        if file_list:
+            data_files.append((install_dir, file_list))
+    return data_files
+
+data_files = [
+    ('share/ament_index/resource_index/packages',
+        ['resource/' + package_name]),
+    ('share/' + package_name, ['package.xml']),
+    (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
+    (os.path.join('share', package_name, 'urdf'), glob('urdf/*')),
+    (os.path.join('share', package_name, 'config'), glob('config/*')),
+]
+
+# Add web static files to installation files list
+data_files.extend(get_web_files())
+
 setup(
     name=package_name,
     version='0.0.1',
     packages=find_packages(exclude=['test']),
-    data_files=[
-        ('share/ament_index/resource_index/packages',
-            ['resource/' + package_name]),
-        ('share/' + package_name, ['package.xml']),
-        (os.path.join('share', package_name, 'launch'), glob('launch/*.launch.py')),
-        (os.path.join('share', package_name, 'urdf'), glob('urdf/*')),
-        (os.path.join('share', package_name, 'config'), glob('config/*')),
-    ],
+    data_files=data_files,
     install_requires=['setuptools'],
     zip_safe=True,
     maintainer='user',
@@ -31,6 +52,7 @@ setup(
             'safety_node = livar_bot.safety_node:main',
             'yolo_node = livar_bot.yolo_node:main',
             'fusion_decision_node = livar_bot.fusion_decision_node:main',
+            'web_node = livar_bot.web_node:main',
         ],
     },
 )

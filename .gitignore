@@ -15,3 +15,7 @@ log/
 .idea/
 *.swp
 *.swo
+
+# Node.js & React Frontend
+web/node_modules/
+web/dist/
