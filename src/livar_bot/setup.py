@@ -29,6 +29,8 @@ setup(
             'imu_node = livar_bot.imu_node:main',
             'motor_odom_node = livar_bot.motor_odom_node:main',
             'safety_node = livar_bot.safety_node:main',
+            'yolo_node = livar_bot.yolo_node:main',
+            'fusion_decision_node = livar_bot.fusion_decision_node:main',
         ],
     },
 )
