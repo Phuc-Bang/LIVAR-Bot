@@ -76,31 +76,65 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     if (mapData && mapInfo && mapData.length > 0) {
       const { resolution, width: mWidth, height: mHeight, origin_x, origin_y } = mapInfo;
 
+      // Tạo Offscreen Canvas để vẽ bản đồ thô trước
+      const offCanvas = document.createElement('canvas');
+      offCanvas.width = mWidth;
+      offCanvas.height = mHeight;
+      const offCtx = offCanvas.getContext('2d');
+      const imgData = offCtx.createImageData(mWidth, mHeight);
+
       for (let y = 0; y < mHeight; y++) {
         for (let x = 0; x < mWidth; x++) {
-          const val = mapData[x + y * mWidth];
+          const mapIdx = x + y * mWidth;
+          const val = mapData[mapIdx];
+          
+          // Vẽ từ dưới lên trên cho đúng hướng tọa độ ảnh dọc
+          const offscreenY = mHeight - 1 - y;
+          const idx = (x + offscreenY * mWidth) * 4;
 
-          let fillStyle;
           if (val === -1) {
-            fillStyle = 'rgba(12, 15, 22, 0.98)';
+            // Vùng chưa biết: Trong suốt để hiển thị nền lưới ma trận bên dưới
+            imgData.data[idx] = 8;
+            imgData.data[idx + 1] = 10;
+            imgData.data[idx + 2] = 14;
+            imgData.data[idx + 3] = 0; // Alpha = 0
           } else if (val === 0) {
-            fillStyle = 'rgba(100, 150, 190, 0.50)';
+            // Vùng trống: Xanh cyan mờ
+            imgData.data[idx] = 0;
+            imgData.data[idx + 1] = 240;
+            imgData.data[idx + 2] = 255;
+            imgData.data[idx + 3] = 12; // Alpha = 12/255 (~5%)
           } else if (val > 65) {
-            fillStyle = '#dde6f0';
+            // Tường vật cản: Xanh cyan rực rỡ
+            imgData.data[idx] = 0;
+            imgData.data[idx + 1] = 240;
+            imgData.data[idx + 2] = 255;
+            imgData.data[idx + 3] = 255;
           } else {
-            const a = 0.3 + (val / 65) * 0.55;
-            fillStyle = `rgba(190, 210, 225, ${a})`;
+            // Vùng costmap trung gian: Xanh dương mờ
+            imgData.data[idx] = 0;
+            imgData.data[idx + 1] = 150;
+            imgData.data[idx + 2] = 255;
+            imgData.data[idx + 3] = 40; // Alpha = 40/255
           }
-
-          ctx.fillStyle = fillStyle;
-          ctx.fillRect(
-            origin_x + x * resolution,
-            origin_y + y * resolution,
-            resolution * 1.02,
-            resolution * 1.02
-          );
         }
       }
+      offCtx.putImageData(imgData, 0, 0);
+
+      ctx.save();
+      // Bật chế độ làm mịn Bilinear chất lượng cao
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      // Thiết lập hiệu ứng phát sáng Neon phát quang cho các ô tường màu cyan
+      ctx.shadowBlur = 15;
+      ctx.shadowColor = '#00f0ff';
+
+      // Dịch chuyển về góc trên bên trái của bản đồ trong hệ trục tọa độ Canvas Y-up
+      ctx.translate(origin_x, origin_y + mHeight * resolution);
+      ctx.scale(resolution, -resolution); // Đảo trục Y của ảnh để vẽ xuôi dòng
+      ctx.drawImage(offCanvas, 0, 0);
+      ctx.restore();
     } else {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
       ctx.lineWidth = 0.02;
