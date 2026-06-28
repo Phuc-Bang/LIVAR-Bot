@@ -6,16 +6,15 @@ package_name = 'livar_bot'
 
 def get_web_files():
     data_files = []
-    # Path from setup.py to web/dist
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-    web_dist_dir = os.path.abspath(os.path.join(current_dir, '..', '..', 'web', 'dist'))
+    setup_dir = os.path.dirname(os.path.abspath(__file__))
+    web_dist_dir = os.path.join(setup_dir, 'web', 'dist')
     if not os.path.exists(web_dist_dir):
         return data_files
         
     for root, dirs, files in os.walk(web_dist_dir):
-        rel_path = os.path.relpath(root, os.path.join(web_dist_dir, '..'))
+        rel_path = os.path.relpath(root, os.path.join(setup_dir, 'web'))
         install_dir = os.path.join('share', package_name, 'web', rel_path)
-        file_list = [os.path.join(root, f) for f in files]
+        file_list = [os.path.relpath(os.path.join(root, f), setup_dir) for f in files]
         if file_list:
             data_files.append((install_dir, file_list))
     return data_files
@@ -53,6 +52,8 @@ setup(
             'yolo_node = livar_bot.yolo_node:main',
             'fusion_decision_node = livar_bot.fusion_decision_node:main',
             'web_node = livar_bot.web_node:main',
+            'camera_node = livar_bot.camera_node:main',
+            'explorer_node = livar_bot.explorer_node:main',
         ],
     },
 )
