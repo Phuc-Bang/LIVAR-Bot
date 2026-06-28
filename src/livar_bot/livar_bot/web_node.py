@@ -10,10 +10,12 @@ from typing import Set, Dict, Any, List
 try:
     import rclpy
     from rclpy.node import Node
-    from geometry_msgs.msg import Twist
-    from nav_msgs.msg import OccupancyGrid, Odometry
+    from rclpy.action import ActionClient
+    from geometry_msgs.msg import Twist, PoseStamped
+    from nav_msgs.msg import OccupancyGrid, Odometry, Path
     from sensor_msgs.msg import Image, LaserScan
-    from std_msgs.msg import String
+    from std_msgs.msg import String, Bool
+    from nav2_msgs.action import NavigateToPose
     ROS_AVAILABLE = True
 except ImportError:
     ROS_AVAILABLE = False
@@ -62,17 +64,24 @@ except ImportError:
             return t
             
     class Twist: pass
+    class PoseStamped: pass
     class OccupancyGrid: pass
     class Odometry: pass
+    class Path: pass
     class Image: pass
     class LaserScan: pass
     class String: pass
+    class Bool: pass
+    class NavigateToPose: pass
+    class ActionClient:
+        def __init__(self, *args, **kwargs): pass
+        def wait_for_server(self, *args, **kwargs): return False
+        def send_goal_async(self, *args, **kwargs): return None
 
 # FastAPI and Uvicorn imports
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Response
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import StreamingResponse, FileResponse
 
 # OpenCV for image processing
 import cv2
@@ -97,11 +106,64 @@ latest_map: Dict[str, Any] = {
     "map_info": None
 }
 
+latest_nav_path: List[Dict[str, float]] = []
+
+# Most recent navigation goal + its lifecycle status, mirrored to every client so a
+# late-joining dashboard still sees the active goal and where the robot is heading.
+latest_nav_goal: Dict[str, Any] = None  # {"x", "y", "theta"} or None
+latest_nav_status: str = "idle"          # idle | active | succeeded | failed | canceled
+
 latest_camera_frame: bytes = b''
 websocket_clients: Set[WebSocket] = set()
 
+# Reference to the uvicorn asyncio loop, captured at startup.
+# ROS2 callbacks run in the main (rclpy.spin) thread, which is NOT the uvicorn
+# loop's thread — so they must hand coroutines to this loop explicitly.
+server_loop: Any = None
+
+# Resolve web dist path at import time (before any route registration)
+def _resolve_dist_path() -> str:
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        p = os.path.join(get_package_share_directory('livar_bot'), 'web', 'dist')
+        if os.path.exists(p):
+            return p
+    except Exception:
+        pass
+    dev = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'web', 'dist'))
+    return dev if os.path.exists(dev) else ''
+
+WEB_DIST = _resolve_dist_path()
+
 # Initialize FastAPI App
 app = FastAPI(title="LIVAR-Bot API Gateway")
+
+from fastapi.middleware.cors import CORSMiddleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Static file routes registered at module level so Starlette sees them before startup
+@app.get("/", include_in_schema=False)
+async def serve_index():
+    if WEB_DIST:
+        idx = os.path.join(WEB_DIST, "index.html")
+        if os.path.exists(idx):
+            return FileResponse(idx)
+    return {"message": "LIVAR-Bot API Running. Web UI not built."}
+
+@app.get("/assets/{filename:path}", include_in_schema=False)
+async def serve_assets(filename: str):
+    if WEB_DIST:
+        fp = os.path.join(WEB_DIST, "assets", filename)
+        if os.path.exists(fp):
+            return FileResponse(fp)
+    raise HTTPException(status_code=404, detail="Not found")
 
 # Frame generator for MJPEG stream
 async def mjpeg_generator():
@@ -145,8 +207,18 @@ async def websocket_endpoint(websocket: WebSocket):
                 "map_data": latest_map["map_data"],
                 "map_info": latest_map["map_info"]
             })
+        if latest_nav_path:
+            await websocket.send_json({
+                "type": "nav_path",
+                "path": latest_nav_path
+            })
+        await websocket.send_json({
+            "type": "nav_status",
+            "status": latest_nav_status,
+            "goal": latest_nav_goal,
+        })
     except Exception as e:
-        print(f"Error sending initial map to client: {e}")
+        print(f"Error sending initial data to client: {e}")
         
     try:
         while True:
@@ -167,6 +239,20 @@ async def websocket_endpoint(websocket: WebSocket):
                 node = WebNode.get_instance()
                 if node:
                     node.handle_web_clean(action)
+
+            elif msg.get("type") == "nav_goal":
+                node = WebNode.get_instance()
+                if node:
+                    node.handle_nav_goal(
+                        float(msg.get("x", 0.0)),
+                        float(msg.get("y", 0.0)),
+                        float(msg.get("theta", 0.0)),
+                    )
+
+            elif msg.get("type") == "nav_cancel":
+                node = WebNode.get_instance()
+                if node:
+                    node.handle_nav_cancel()
                     
     except WebSocketDisconnect:
         websocket_clients.remove(websocket)
@@ -206,6 +292,10 @@ async def telemetry_broadcaster():
 # Start background loops inside FastAPI startup
 @app.on_event("startup")
 async def startup_event():
+    global server_loop
+    # Capture the uvicorn event loop so ROS2 callbacks (other thread) can schedule
+    # coroutines onto it via run_coroutine_threadsafe.
+    server_loop = asyncio.get_running_loop()
     asyncio.create_task(telemetry_broadcaster())
 
 
@@ -221,7 +311,6 @@ class WebNode(Node):
         WebNode._instance = self
         
         # Declare parameters
-        self.declare_parameter('web_dist_path', '')
         self.declare_parameter('port', 8000)
         self.declare_parameter('use_mock_ros', True)
         
@@ -233,40 +322,11 @@ class WebNode(Node):
         self.target_angular = 0.0
         self.is_cleaning = False
         
-        # Try to find web_dist_path
-        dist_path = self.get_parameter('web_dist_path').value
-        if not dist_path:
-            try:
-                from ament_index_python.packages import get_package_share_directory
-                dist_path = os.path.join(get_package_share_directory('livar_bot'), 'web', 'dist')
-            except Exception:
-                dist_path = ''
-                
-            if not dist_path or not os.path.exists(dist_path):
-                current_dir = os.path.dirname(os.path.abspath(__file__))
-                dev_path = os.path.abspath(os.path.join(current_dir, '..', '..', '..', 'web', 'dist'))
-                if os.path.exists(dev_path):
-                    dist_path = dev_path
-                else:
-                    dist_path = 'web/dist'
-                    
-        self.get_logger().info(f"Serving static files from: {dist_path}")
-        
-        # Setup static files route if path exists
-        if os.path.exists(dist_path):
-            app.mount("/assets", StaticFiles(directory=os.path.join(dist_path, "assets")), name="assets")
-            
-            @app.get("/")
-            async def serve_index():
-                return Response(content=open(os.path.join(dist_path, "index.html")).read(), media_type="text/html")
-        else:
-            self.get_logger().error(f"Static files directory not found: {dist_path}. Dashboard UI will not be served directly.")
-            @app.get("/")
-            async def serve_index():
-                return {"message": "LIVAR-Bot Backend API Running. React static assets not built or found."}
+        self.get_logger().info(f"Serving static files from: {WEB_DIST or 'not found'}")
 
         # Setup ROS2 publishers & subscribers
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel_raw', 10)
+        self.auto_clean_pub = self.create_publisher(Bool, '/auto_clean', 10)
         
         if not self.use_mock:
             self.map_sub = self.create_subscription(OccupancyGrid, '/map', self.map_callback, 10)
@@ -274,6 +334,11 @@ class WebNode(Node):
             self.camera_sub = self.create_subscription(Image, '/camera/image_raw', self.camera_callback, 10)
             self.yolo_sub = self.create_subscription(String, '/yolo_detections', self.yolo_callback, 10)
             self.scan_sub = self.create_subscription(LaserScan, '/scan', self.scan_callback, 10)
+            self.plan_sub = self.create_subscription(Path, '/plan', self.plan_callback, 10)
+            # Nav2 goal client — lets the dashboard dispatch a navigation goal by
+            # clicking the map (same action RViz's "2D Goal Pose" drives).
+            self.nav_action_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+            self._nav_goal_handle = None
             self.get_logger().info("WebNode initialized in REAL ROS2 mode.")
         else:
             self.get_logger().info("WebNode initialized in MOCK ROS2 simulation mode.")
@@ -391,6 +456,96 @@ class WebNode(Node):
             latest_telemetry["lidar_scan"] = points
             latest_telemetry["lidar_emergency"] = lidar_stop
 
+    def plan_callback(self, msg: Path):
+        global latest_nav_path
+        # Downsample path to at most 200 points for network efficiency
+        poses = msg.poses
+        step = max(1, len(poses) // 200)
+        latest_nav_path = [
+            {"x": p.pose.position.x, "y": p.pose.position.y}
+            for p in poses[::step]
+        ]
+        self.broadcast_message_async({
+            "type": "nav_path",
+            "path": latest_nav_path
+        })
+
+    # --- Navigation goal (Nav2 action client) ---
+    def _broadcast_nav_status(self):
+        self.broadcast_message_async({
+            "type": "nav_status",
+            "status": latest_nav_status,
+            "goal": latest_nav_goal,
+        })
+
+    def handle_nav_goal(self, x: float, y: float, theta: float):
+        global latest_nav_goal, latest_nav_status
+        latest_nav_goal = {"x": x, "y": y, "theta": theta}
+
+        if self.use_mock or not ROS_AVAILABLE:
+            latest_nav_status = "active"
+            self._broadcast_nav_status()
+            self.get_logger().info(f"[mock] nav_goal ({x:.2f}, {y:.2f}, {theta:.2f})")
+            return
+
+        if not self.nav_action_client.wait_for_server(timeout_sec=2.0):
+            latest_nav_status = "failed"
+            self._broadcast_nav_status()
+            self.get_logger().error("navigate_to_pose action server unavailable")
+            return
+
+        goal = NavigateToPose.Goal()
+        pose = PoseStamped()
+        pose.header.frame_id = "map"
+        pose.header.stamp = self.get_clock().now().to_msg()
+        pose.pose.position.x = x
+        pose.pose.position.y = y
+        # yaw (theta) -> quaternion about Z
+        pose.pose.orientation.z = math.sin(theta / 2.0)
+        pose.pose.orientation.w = math.cos(theta / 2.0)
+        goal.pose = pose
+
+        latest_nav_status = "active"
+        self._broadcast_nav_status()
+        self.get_logger().info(f"Sending nav goal ({x:.2f}, {y:.2f}, {theta:.2f} rad)")
+
+        future = self.nav_action_client.send_goal_async(goal)
+        future.add_done_callback(self._on_goal_response)
+
+    def _on_goal_response(self, future):
+        global latest_nav_status
+        goal_handle = future.result()
+        if not goal_handle or not goal_handle.accepted:
+            latest_nav_status = "failed"
+            self._broadcast_nav_status()
+            self.get_logger().warn("Nav goal rejected by server")
+            return
+        self._nav_goal_handle = goal_handle
+        goal_handle.get_result_async().add_done_callback(self._on_goal_result)
+
+    def _on_goal_result(self, future):
+        global latest_nav_status, latest_nav_goal
+        # action_msgs/GoalStatus: 4 = SUCCEEDED, 5 = CANCELED, 6 = ABORTED
+        status = future.result().status
+        if status == 4:
+            latest_nav_status = "succeeded"
+        elif status == 5:
+            latest_nav_status = "canceled"
+        else:
+            latest_nav_status = "failed"
+        self.get_logger().info(f"Nav goal finished: {latest_nav_status}")
+        self._nav_goal_handle = None
+        self._broadcast_nav_status()
+
+    def handle_nav_cancel(self):
+        global latest_nav_status, latest_nav_goal
+        if not self.use_mock and self._nav_goal_handle is not None:
+            self._nav_goal_handle.cancel_goal_async()
+        latest_nav_status = "canceled"
+        latest_nav_goal = None
+        self._broadcast_nav_status()
+        self.get_logger().info("Nav goal canceled")
+
     # --- Client Command Handlers ---
     def handle_web_teleop(self, linear: float, angular: float):
         self.target_linear = linear
@@ -410,16 +565,23 @@ class WebNode(Node):
     def handle_web_clean(self, action: str):
         self.is_cleaning = (action == "start")
         self.get_logger().info(f"Manual override clean mode: {action}")
+        
+        # Publish trigger message
+        clean_msg = Bool()
+        clean_msg.data = self.is_cleaning
+        self.auto_clean_pub.publish(clean_msg)
+        
         with telemetry_lock:
             latest_telemetry["is_cleaning"] = self.is_cleaning
 
     def broadcast_message_async(self, payload: Dict[str, Any]):
-        # Fast broadcast helper
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
+        # Called from the ROS2 (rclpy.spin) thread. Hand the coroutine to the
+        # uvicorn loop captured at startup — get_event_loop() here would return
+        # this thread's (non-running) loop and silently drop the message.
+        if server_loop is not None and server_loop.is_running():
             asyncio.run_coroutine_threadsafe(
                 self.ws_broadcast(payload),
-                loop
+                server_loop
             )
 
     async def ws_broadcast(self, payload: Dict[str, Any]):
