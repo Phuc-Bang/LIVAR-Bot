@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { Bot, Play, Square } from 'lucide-react';
 import MapView from './components/MapView';
 import CameraView from './components/CameraView';
 import VirtualJoystick from './components/VirtualJoystick';
@@ -6,7 +7,7 @@ import TelemetryPanel from './components/TelemetryPanel';
 
 export default function App() {
   const [connected, setConnected] = useState(false);
-  
+
   // Telemetry states
   const [robotPose, setRobotPose] = useState({ x: 0.0, y: 0.0, theta: 0.0 });
   const [velocity, setVelocity] = useState({ linear: 0.0, angular: 0.0 });
@@ -14,11 +15,14 @@ export default function App() {
   const [yoloEmergency, setYoloEmergency] = useState(false);
   const [yoloDetections, setYoloDetections] = useState([]);
   const [lidarScan, setLidarScan] = useState([]);
-  
+
   // Map states
   const [mapData, setMapData] = useState([]);
   const [mapInfo, setMapInfo] = useState(null);
-  
+  const [navPath, setNavPath] = useState([]);
+  const [navGoal, setNavGoal] = useState(null);
+  const [navStatus, setNavStatus] = useState('idle');
+
   // Clean state
   const [isCleaning, setIsCleaning] = useState(false);
 
@@ -30,9 +34,20 @@ export default function App() {
 
   // Establish WebSocket connection
   useEffect(() => {
-    let socketUrl = `ws://${window.location.host}/api/ws`;
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    // Priority: VITE_PI_HOST env var → same-host (production) → localhost:8000 (mock dev)
+    const params = new URLSearchParams(window.location.search);
+    const hostParam = params.get('host');
+    
+    let socketUrl;
+    const piHost = import.meta.env.VITE_PI_HOST;
+    if (hostParam) {
+      socketUrl = `ws://${hostParam}/api/ws`;
+    } else if (piHost) {
+      socketUrl = `ws://${piHost}/api/ws`;
+    } else if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
       socketUrl = 'ws://localhost:8000/api/ws';
+    } else {
+      socketUrl = `ws://${window.location.host}/api/ws`;
     }
 
     const connectWs = () => {
@@ -48,7 +63,7 @@ export default function App() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          
+
           if (msg.type === 'telemetry') {
             if (msg.robot_pose) setRobotPose(msg.robot_pose);
             if (msg.velocity) setVelocity(msg.velocity);
@@ -62,6 +77,11 @@ export default function App() {
           } else if (msg.type === 'map') {
             if (msg.map_data) setMapData(msg.map_data);
             if (msg.map_info) setMapInfo(msg.map_info);
+          } else if (msg.type === 'nav_path') {
+            if (msg.path) setNavPath(msg.path);
+          } else if (msg.type === 'nav_status') {
+            if (msg.status) setNavStatus(msg.status);
+            setNavGoal(msg.goal ?? null);
           }
         } catch (e) {
           console.error('Error parsing WS message:', e);
@@ -104,6 +124,19 @@ export default function App() {
     }
   }, []);
 
+  // Send a navigation goal (map click) to Nav2 via the backend action client
+  const sendNavGoal = useCallback((x, y, theta) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'nav_goal', x, y, theta }));
+    }
+  }, []);
+
+  const cancelNavGoal = useCallback(() => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'nav_cancel' }));
+    }
+  }, []);
+
   // Send autonomous clean command
   const toggleClean = () => {
     const nextCleaning = !isCleaning;
@@ -121,13 +154,13 @@ export default function App() {
       {/* Top Header Row */}
       <header className="header">
         <div className="brand">
-          <span className="brand-logo">🤖</span>
+          <span className="brand-logo"><Bot size={26} strokeWidth={2} aria-hidden="true" /></span>
           <div>
             <h1>LIVAR-Bot</h1>
             <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>CONTROL BOARD</span>
           </div>
         </div>
-        
+
         <div className="status-bar">
           <div className="status-item">
             <span>CPU:</span>
@@ -151,38 +184,47 @@ export default function App() {
       {/* Bento Grid Content */}
       <div className="bento-grid">
         {/* Row 1: Map (col-8) + Telemetry (col-4) */}
-        <MapView 
-          robotPose={robotPose} 
-          mapData={mapData} 
-          mapInfo={mapInfo} 
-          lidarScan={lidarScan} 
+        <MapView
+          robotPose={robotPose}
+          mapData={mapData}
+          mapInfo={mapInfo}
+          lidarScan={lidarScan}
+          navPath={navPath}
+          navGoal={navGoal}
+          navStatus={navStatus}
+          onSetGoal={sendNavGoal}
+          onCancelGoal={cancelNavGoal}
         />
-        
-        <TelemetryPanel 
-          telemetry={{ robot_pose: robotPose, velocity: velocity }} 
+
+        <TelemetryPanel
+          telemetry={{ robot_pose: robotPose, velocity: velocity }}
           yoloDetections={yoloDetections}
+          isEmergency={lidarEmergency}
+          hasYoloEmergency={yoloEmergency}
+          cpuTemp={cpuTemp}
+          batteryLevel={batteryLevel}
+        />
+
+        {/* Row 2: Camera (col-6) + Joystick (col-4) + Auto Action (col-2) */}
+        <CameraView
           isEmergency={lidarEmergency}
           hasYoloEmergency={yoloEmergency}
         />
 
-        {/* Row 2: Camera (col-6) + Joystick (col-4) + Auto Action (col-2) */}
-        <CameraView 
-          isEmergency={lidarEmergency}
-          hasYoloEmergency={yoloEmergency}
-        />
-        
         <VirtualJoystick onMove={sendTeleop} />
-        
+
         <div className="bento-card col-2" style={{ justifyContent: 'center' }}>
           <div className="card-header" style={{ marginBottom: '8px' }}>
             <div className="card-title">Chế độ</div>
           </div>
-          <button 
+          <button
             className={`action-button ${isCleaning ? 'danger' : 'primary'}`}
             onClick={toggleClean}
             style={{ height: '80px', display: 'flex', flexDirection: 'column', gap: '8px' }}
           >
-            <span style={{ fontSize: '20px' }}>{isCleaning ? '⏹️' : '▶️'}</span>
+            {isCleaning
+              ? <Square size={20} strokeWidth={2} aria-hidden="true" />
+              : <Play size={20} strokeWidth={2} aria-hidden="true" />}
             <span>{isCleaning ? 'DỪNG LẠI' : 'TỰ ĐỘNG'}</span>
           </button>
         </div>

@@ -1,110 +1,286 @@
-import React from 'react';
+import { 
+  Gauge, AlertOctagon, Package, Activity, Compass, 
+  MapPin, RotateCw, Cpu, Battery, BatteryCharging, AlertTriangle 
+} from 'lucide-react';
 
-export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency, hasYoloEmergency }) {
+export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency, hasYoloEmergency, cpuTemp, batteryLevel }) {
   const formatNum = (num, decimals = 2) => {
     if (num === undefined || num === null) return '0.00';
     return Number(num).toFixed(decimals);
   };
 
   const getYawDegrees = (rad) => {
-    if (rad === undefined || rad === null) return '0';
+    if (rad === undefined || rad === null) return 0;
     let deg = rad * (180 / Math.PI);
-    // Normalize to 0-360
     if (deg < 0) deg += 360;
-    return deg.toFixed(1);
+    return deg;
   };
+
+  const yawDeg = getYawDegrees(telemetry.robot_pose?.theta);
 
   const isDangerClass = (cls) => {
     const dangerClasses = ['cat', 'dog', 'shoes', 'cable', 'shoe', 'socks', 'wire'];
     return dangerClasses.includes(String(cls).toLowerCase());
   };
 
+  // Màu sắc động cho nhiệt độ CPU
+  const getCpuColor = (temp) => {
+    if (temp > 75) return '#ef4444'; // Đỏ nguy hiểm
+    if (temp > 60) return '#f59e0b'; // Vàng cảnh báo
+    return '#10b981'; // Xanh mát mượt
+  };
+
+  // Màu sắc động cho Pin
+  const getBatteryColor = (level) => {
+    if (level < 20) return '#ef4444'; // Sắp hết pin
+    if (level < 50) return '#f59e0b'; // Pin trung bình
+    return '#10b981'; // Pin đầy
+  };
+
   return (
-    <div className="bento-card col-4">
-      <div className="card-header">
+    <div className="bento-card col-4" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* Header */}
+      <div className="card-header" style={{ paddingBottom: '0px' }}>
         <div className="card-title">
-          <span>📊</span> Thông số Telemetry
+          <Gauge size={18} strokeWidth={2} aria-hidden="true" /> Thông số Telemetry
         </div>
         <div className="card-subtitle">STATUS PANEL</div>
       </div>
       
-      <div className="telemetry-grid">
-        <div className="telemetry-item">
-          <span className="telemetry-label">Vị trí X</span>
-          <span className="telemetry-value">
+      {/* La bàn trực quan hóa góc quay Yaw */}
+      <div className="compass-visualizer-container" style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '12px',
+        background: 'rgba(255, 255, 255, 0.02)',
+        borderRadius: '12px',
+        border: '1px solid rgba(255, 255, 255, 0.04)',
+        gap: '20px'
+      }}>
+        {/* La bàn SVG */}
+        <div style={{ position: 'relative', width: '80px', height: '80px' }}>
+          {/* Vòng ngoài cố định */}
+          <svg width="80" height="80" style={{ transform: 'rotate(0deg)' }}>
+            <circle cx="40" cy="40" r="38" fill="none" stroke="rgba(255, 255, 255, 0.08)" strokeWidth="1.5" />
+            <circle cx="40" cy="40" r="34" fill="none" stroke="rgba(255, 255, 255, 0.03)" strokeWidth="1" strokeDasharray="3, 3" />
+            
+            {/* Chữ chỉ hướng */}
+            <text x="40" y="12" fill="rgba(255, 255, 255, 0.4)" fontSize="9" fontWeight="bold" textAnchor="middle">N</text>
+            <text x="68" y="43" fill="rgba(255, 255, 255, 0.4)" fontSize="9" fontWeight="bold" textAnchor="middle">E</text>
+            <text x="40" y="74" fill="rgba(255, 255, 255, 0.4)" fontSize="9" fontWeight="bold" textAnchor="middle">S</text>
+            <text x="12" y="43" fill="rgba(255, 255, 255, 0.4)" fontSize="9" fontWeight="bold" textAnchor="middle">W</text>
+          </svg>
+
+          {/* Kim quay (Xoay theo góc robot thật) */}
+          <div style={{
+            position: 'absolute',
+            top: '0',
+            left: '0',
+            width: '80px',
+            height: '80px',
+            transition: 'transform 0.15s ease-out',
+            transform: `rotate(${yawDeg}deg)`
+          }}>
+            <svg width="80" height="80">
+              {/* Mũi tên hướng Bắc màu đỏ */}
+              <polygon points="40,14 43,40 37,40" fill="#ef4444" />
+              {/* Kim hướng Nam màu trắng */}
+              <polygon points="40,66 43,40 37,40" fill="rgba(255, 255, 255, 0.6)" />
+              {/* Tâm kim */}
+              <circle cx="40" cy="40" r="3" fill="#ffffff" />
+            </svg>
+          </div>
+        </div>
+
+        {/* Thông số góc xoay chi tiết */}
+        <div style={{ display: 'flex', flexDirection: 'column' }}>
+          <span style={{ fontSize: '11px', color: 'var(--color-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Hướng Robot</span>
+          <span style={{ fontSize: '26px', fontWeight: 'bold', color: 'white', fontFamily: 'monospace', lineHeight: '1.2' }}>
+            {yawDeg.toFixed(1)}°
+          </span>
+          <span style={{ fontSize: '11px', color: '#10b981', display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <Compass size={12} /> Yaw Rad: {formatNum(telemetry.robot_pose?.theta, 3)}
+          </span>
+        </div>
+      </div>
+
+      {/* Grid thông số cơ bản */}
+      <div className="telemetry-grid" style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(2, 1fr)',
+        gap: '12px'
+      }}>
+        <div className="telemetry-item" style={{ background: 'rgba(255, 255, 255, 0.015)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.03)' }}>
+          <span className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+            <MapPin size={13} style={{ color: '#10b981' }} /> Tọa độ X
+          </span>
+          <span className="telemetry-value" style={{ display: 'block', fontSize: '20px', fontWeight: 'bold', fontFamily: 'monospace', marginTop: '4px' }}>
             {formatNum(telemetry.robot_pose?.x)}
-            <span className="telemetry-unit">m</span>
+            <span className="telemetry-unit" style={{ fontSize: '12px', marginLeft: '3px', fontWeight: 'normal', color: 'rgba(255, 255, 255, 0.4)' }}>m</span>
           </span>
         </div>
-        <div className="telemetry-item">
-          <span className="telemetry-label">Vị trí Y</span>
-          <span className="telemetry-value">
+
+        <div className="telemetry-item" style={{ background: 'rgba(255, 255, 255, 0.015)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.03)' }}>
+          <span className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+            <MapPin size={13} style={{ color: '#10b981' }} /> Tọa độ Y
+          </span>
+          <span className="telemetry-value" style={{ display: 'block', fontSize: '20px', fontWeight: 'bold', fontFamily: 'monospace', marginTop: '4px' }}>
             {formatNum(telemetry.robot_pose?.y)}
-            <span className="telemetry-unit">m</span>
+            <span className="telemetry-unit" style={{ fontSize: '12px', marginLeft: '3px', fontWeight: 'normal', color: 'rgba(255, 255, 255, 0.4)' }}>m</span>
           </span>
         </div>
-        <div className="telemetry-item">
-          <span className="telemetry-label">Góc quay (Yaw)</span>
-          <span className="telemetry-value">
-            {getYawDegrees(telemetry.robot_pose?.theta)}
-            <span className="telemetry-unit">°</span>
+
+        <div className="telemetry-item" style={{ background: 'rgba(255, 255, 255, 0.015)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.03)' }}>
+          <span className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+            <Activity size={13} style={{ color: '#f59e0b' }} /> Tốc độ dài
           </span>
-        </div>
-        <div className="telemetry-item">
-          <span className="telemetry-label">Tốc độ tuyến tính</span>
-          <span className="telemetry-value">
+          <span className="telemetry-value" style={{ display: 'block', fontSize: '20px', fontWeight: 'bold', fontFamily: 'monospace', marginTop: '4px' }}>
             {formatNum(telemetry.velocity?.linear)}
-            <span className="telemetry-unit">m/s</span>
+            <span className="telemetry-unit" style={{ fontSize: '12px', marginLeft: '3px', fontWeight: 'normal', color: 'rgba(255, 255, 255, 0.4)' }}>m/s</span>
           </span>
         </div>
-        <div className="telemetry-item">
-          <span className="telemetry-label">Tốc độ góc</span>
-          <span className="telemetry-value">
+
+        <div className="telemetry-item" style={{ background: 'rgba(255, 255, 255, 0.015)', padding: '10px', borderRadius: '8px', border: '1px solid rgba(255, 255, 255, 0.03)' }}>
+          <span className="telemetry-label" style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+            <RotateCw size={13} style={{ color: '#3b82f6' }} /> Tốc độ xoay
+          </span>
+          <span className="telemetry-value" style={{ display: 'block', fontSize: '20px', fontWeight: 'bold', fontFamily: 'monospace', marginTop: '4px' }}>
             {formatNum(telemetry.velocity?.angular)}
-            <span className="telemetry-unit">rad/s</span>
+            <span className="telemetry-unit" style={{ fontSize: '12px', marginLeft: '3px', fontWeight: 'normal', color: 'rgba(255, 255, 255, 0.4)' }}>rad/s</span>
           </span>
         </div>
-        <div className="telemetry-item" style={{ gridColumn: 'span 2' }}>
-          <span className="telemetry-label">Trạng thái an toàn</span>
-          <div style={{ display: 'flex', gap: '10px', marginTop: '4px' }}>
-            <span 
-              className={`detection-badge ${isEmergency ? 'detection-danger' : ''}`}
-              style={{ flex: 1, justifyContent: 'center', borderColor: isEmergency ? '#ef4444' : '#10b981', color: isEmergency ? '#ef4444' : '#10b981' }}
-            >
-              LiDAR: {isEmergency ? 'DỪNG KHẨN' : 'AN TOÀN'}
+      </div>
+
+      {/* Thông số phần cứng: CPU & Pin */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', borderRadius: '10px', background: 'rgba(255, 255, 255, 0.01)', border: '1px solid rgba(255, 255, 255, 0.02)' }}>
+        {/* Nhiệt độ CPU */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '4px' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--color-text-secondary)' }}>
+              <Cpu size={12} /> Nhiệt độ CPU Pi
             </span>
-            <span 
-              className={`detection-badge ${hasYoloEmergency ? 'detection-danger' : ''}`}
-              style={{ flex: 1, justifyContent: 'center', borderColor: hasYoloEmergency ? '#ef4444' : '#10b981', color: hasYoloEmergency ? '#ef4444' : '#10b981' }}
-            >
-              YOLO: {hasYoloEmergency ? 'PHÁT HIỆN VẬT CẢN' : 'AN TOÀN'}
+            <span style={{ fontWeight: 'bold', color: getCpuColor(cpuTemp) }}>{formatNum(cpuTemp, 1)}°C</span>
+          </div>
+          <div style={{ width: '100%', height: '4px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '2px', overflow: 'hidden' }}>
+            <div style={{ width: `${Math.min(100, (cpuTemp / 90) * 100)}%`, height: '100%', background: getCpuColor(cpuTemp), transition: 'width 0.5s ease-out' }}></div>
+          </div>
+        </div>
+
+        {/* Mức Pin */}
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '4px' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '4px', color: 'var(--color-text-secondary)' }}>
+              <Battery size={12} /> Mức Năng lượng Pin
             </span>
+            <span style={{ fontWeight: 'bold', color: getBatteryColor(batteryLevel) }}>{batteryLevel}%</span>
+          </div>
+          <div style={{ width: '100%', height: '4px', background: 'rgba(255, 255, 255, 0.05)', borderRadius: '2px', overflow: 'hidden' }}>
+            <div style={{ width: `${batteryLevel}%`, height: '100%', background: getBatteryColor(batteryLevel), transition: 'width 0.5s ease-out' }}></div>
           </div>
         </div>
       </div>
 
-      <div style={{ marginTop: '8px' }}>
-        <span className="telemetry-label" style={{ display: 'block', marginBottom: '8px' }}>
-          Vật cản phát hiện (YOLOv11)
+      {/* Trạng thái an toàn */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <span className="telemetry-label" style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>Hệ thống An toàn (Failsafe)</span>
+        <div style={{ display: 'flex', gap: '10px' }}>
+          <span 
+            className={`detection-badge ${isEmergency ? 'detection-danger' : ''}`}
+            style={{ 
+              flex: 1, 
+              justifyContent: 'center', 
+              borderColor: isEmergency ? '#ef4444' : '#10b981', 
+              color: isEmergency ? '#ef4444' : '#10b981',
+              background: isEmergency ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.04)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px',
+              borderRadius: '8px',
+              fontSize: '12px',
+              fontWeight: 'bold',
+              border: '1px solid'
+            }}
+          >
+            {isEmergency ? <AlertOctagon size={14} /> : <Activity size={14} />}
+            LiDAR: {isEmergency ? 'DỪNG KHẨN' : 'AN TOÀN'}
+          </span>
+          <span 
+            className={`detection-badge ${hasYoloEmergency ? 'detection-danger' : ''}`}
+            style={{ 
+              flex: 1, 
+              justifyContent: 'center', 
+              borderColor: hasYoloEmergency ? '#ef4444' : '#10b981', 
+              color: hasYoloEmergency ? '#ef4444' : '#10b981',
+              background: hasYoloEmergency ? 'rgba(239, 68, 68, 0.08)' : 'rgba(16, 185, 129, 0.04)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px',
+              borderRadius: '8px',
+              fontSize: '12px',
+              fontWeight: 'bold',
+              border: '1px solid'
+            }}
+          >
+            {hasYoloEmergency ? <AlertTriangle size={14} /> : <Activity size={14} />}
+            YOLO: {hasYoloEmergency ? 'DỪNG NÉ' : 'AN TOÀN'}
+          </span>
+        </div>
+      </div>
+
+      {/* Vật cản phát hiện */}
+      <div style={{ marginTop: '4px' }}>
+        <span className="telemetry-label" style={{ display: 'block', marginBottom: '8px', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+          Vật cản nhận diện (YOLOv11)
         </span>
         
-        <div className="detection-list">
+        <div className="detection-list" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           {yoloDetections && yoloDetections.length > 0 ? (
             yoloDetections.map((det, idx) => {
               const isDanger = isDangerClass(det.class);
               return (
-                <div key={idx} className={`detection-badge ${isDanger ? 'detection-danger' : ''}`}>
-                  <span className="detection-name">
-                    {isDanger ? '🚨 ' : '📦 '} {det.class}
+                <div 
+                  key={idx} 
+                  className={`detection-badge ${isDanger ? 'detection-danger' : ''}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '4px 10px',
+                    borderRadius: '20px',
+                    border: '1px solid',
+                    borderColor: isDanger ? '#ef4444' : 'rgba(255,255,255,0.15)',
+                    background: isDanger ? 'rgba(239, 68, 68, 0.15)' : 'rgba(255,255,255,0.05)',
+                    color: isDanger ? '#ef4444' : 'white',
+                    fontSize: '12px'
+                  }}
+                >
+                  <span className="detection-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', textTransform: 'capitalize' }}>
+                    {isDanger
+                      ? <AlertOctagon size={13} strokeWidth={2} aria-hidden="true" />
+                      : <Package size={13} strokeWidth={2} aria-hidden="true" />}
+                    {det.class}
                   </span>
-                  <span className="detection-conf">
+                  <span className="detection-conf" style={{ fontSize: '10px', opacity: 0.8, fontWeight: 'bold' }}>
                     {(det.confidence * 100).toFixed(0)}%
                   </span>
                 </div>
               );
             })
           ) : (
-            <div style={{ color: 'var(--color-text-secondary)', fontSize: '13px', fontStyle: 'italic', padding: '12px 0' }}>
+            <div style={{ 
+              color: 'var(--color-text-secondary)', 
+              fontSize: '13px', 
+              fontStyle: 'italic', 
+              padding: '12px', 
+              background: 'rgba(255,255,255,0.01)',
+              border: '1px dashed rgba(255,255,255,0.05)',
+              borderRadius: '8px',
+              width: '100%',
+              textAlign: 'center'
+            }}>
               Không phát hiện vật cản nguy hiểm nào.
             </div>
           )}
