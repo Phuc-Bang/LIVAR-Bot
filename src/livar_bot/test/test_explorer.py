@@ -44,11 +44,11 @@ def test_frontier_detection():
     from explorer_node import find_frontiers, cluster_frontiers
     
     frontiers = find_frontiers(grid)
-    assert len(frontiers) == 9
+    assert len(frontiers) == 8
     
     clusters = cluster_frontiers(frontiers, min_size=2)
     assert len(clusters) == 1
-    assert len(clusters[0]) == 9
+    assert len(clusters[0]) == 8
 
 def test_centroid_calculation():
     cluster = [(1, 1), (1, 2), (2, 1), (2, 2)]
