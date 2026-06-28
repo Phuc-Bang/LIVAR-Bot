@@ -161,15 +161,29 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
 
     // --- Nav2 planned path ---
     if (navPath && navPath.length > 1) {
+      ctx.save();
       ctx.beginPath();
       ctx.moveTo(navPath[0].x, navPath[0].y);
       for (let i = 1; i < navPath.length; i++) {
         ctx.lineTo(navPath[i].x, navPath[i].y);
       }
-      ctx.strokeStyle = 'rgba(251, 191, 36, 0.85)'; // amber
-      ctx.lineWidth = 0.025;
+      
+      // Nền phát sáng tỏa nhẹ xung quanh đường đi
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.18)';
+      ctx.lineWidth = 0.05;
       ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
       ctx.stroke();
+
+      // Nét vẽ chính đứt quãng chuyển động cuộn chảy (Flowing Path)
+      ctx.strokeStyle = 'rgb(245, 158, 11)';
+      ctx.lineWidth = 0.02;
+      ctx.setLineDash([0.15, 0.10]); // nét đứt quãng (mét)
+      ctx.lineDashOffset = -animTime * 0.25; // chuyển động tiến lên phía trước
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+      ctx.restore();
     }
 
     // --- Navigation goal marker (committed or draft preview) ---
@@ -224,21 +238,32 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
       ctx.translate(rx, ry);
       ctx.rotate(-rtheta);
 
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.12)';
-      ctx.lineWidth = 0.012;
+      // 1. Vẽ tia laser quét dạng Gradient nhạt và mờ dần ra xa
       lidarScan.forEach((pt) => {
+        const grad = ctx.createLinearGradient(0, 0, pt.x, pt.y);
+        grad.addColorStop(0, 'rgba(239, 68, 68, 0.12)'); // nhạt ở tâm robot
+        grad.addColorStop(1, 'rgba(239, 68, 68, 0.01)'); // tắt hẳn ở điểm cuối
+        
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 0.012;
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(pt.x, pt.y);
         ctx.stroke();
       });
 
-      ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
+      // 2. Vẽ các hạt va chạm LiDAR màu đỏ phát sáng rực rỡ (Red Glow Particles)
+      ctx.save();
+      ctx.shadowBlur = 8;
+      ctx.shadowColor = 'rgb(239, 68, 68)';
+      ctx.fillStyle = 'rgb(239, 68, 68)';
       lidarScan.forEach((pt) => {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 0.028, 0, 2 * Math.PI);
+        ctx.arc(pt.x, pt.y, 0.022, 0, 2 * Math.PI);
         ctx.fill();
       });
+      ctx.restore();
+      
       ctx.restore();
     }
 
