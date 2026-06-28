@@ -5,6 +5,17 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   const canvasRef = useRef(null);
   const [zoom, setZoom] = useState(60.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [animTime, setAnimTime] = useState(0);
+
+  useEffect(() => {
+    let animId;
+    const update = (time) => {
+      setAnimTime(time / 1000.0);
+      animId = requestAnimationFrame(update);
+    };
+    animId = requestAnimationFrame(update);
+    return () => cancelAnimationFrame(animId);
+  }, []);
   const [isDrag, setIsDrag] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
@@ -231,6 +242,37 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
       ctx.restore();
     }
 
+    // --- Radar Sweeper & Pulse Wave (drawn around robot) ---
+    // 1. Vòng sóng Pulse định vị lan tỏa và mờ dần (chu kỳ 2s)
+    const pulseRadius = (animTime % 2.0) * 0.8; // bán kính từ 0 đến 0.8m
+    const pulseAlpha = 1.0 - (animTime % 2.0) / 2.0; // mờ dần theo thời gian
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(rx, ry, pulseRadius, 0, 2 * Math.PI);
+    ctx.strokeStyle = `rgba(0, 240, 255, ${pulseAlpha * 0.4})`;
+    ctx.lineWidth = 0.015;
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Tia quét Radar xoay tròn 360 độ xung quanh robot
+    const sweepAngle = animTime * 1.5; // tốc độ xoay radar
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(-sweepAngle);
+    
+    // Tạo hình quạt phát sáng mờ dần từ robot ra ngoài 1.2m
+    const radarGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.2);
+    radarGrad.addColorStop(0, 'rgba(0, 240, 255, 0.2)');
+    radarGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
+    ctx.fillStyle = radarGrad;
+    
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 1.2, 0, Math.PI / 4); // Góc quét 45 độ
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
     // --- Robot body ---
     ctx.save();
     ctx.translate(rx, ry);
@@ -281,7 +323,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
         height - 10
       );
     }
-  }, [robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, zoom, pan]);
+  }, [robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, zoom, pan, animTime]);
 
   // --- Pointer handling: pan in normal mode, place goal in goal mode ---
   const handleMouseDown = (e) => {
