@@ -15,6 +15,11 @@ def generate_launch_description():
     # Path to slam params
     slam_config_path = os.path.join(pkg_share, 'config', 'mapper_params_online_async.yaml')
 
+    # Auto-detect active LiDAR serial port
+    serial_port_path = '/dev/ttyUSB0'
+    if not os.path.exists('/dev/ttyUSB0') and os.path.exists('/dev/ttyUSB1'):
+        serial_port_path = '/dev/ttyUSB1'
+
     return LaunchDescription([
         # Launch robot_state_publisher
         IncludeLaunchDescription(
@@ -32,7 +37,7 @@ def generate_launch_description():
             output='screen',
             parameters=[{
                 'channel_type': 'serial',
-                'serial_port': '/dev/ttyUSB0',
+                'serial_port': serial_port_path,
                 'serial_baudrate': 115200,
                 'frame_id': 'laser_frame',
                 'inverted': False,
