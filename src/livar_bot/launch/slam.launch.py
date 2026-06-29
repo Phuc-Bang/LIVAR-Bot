@@ -51,12 +51,14 @@ def generate_launch_description():
             name='safety_node',
             output='screen'
         ),
-        # Launch slam_toolbox
-        Node(
-            package='slam_toolbox',
-            executable='async_slam_toolbox_node',
-            name='slam_toolbox',
-            output='screen',
-            parameters=[slam_config_path]
+        # Launch slam_toolbox using official launch file with auto-lifecycle management
+        IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(
+                os.path.join(get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py')
+            ),
+            launch_arguments={
+                'slam_params_file': slam_config_path,
+                'use_sim_time': 'false'
+            }.items()
         )
     ])
