@@ -11,6 +11,7 @@ try:
     import rclpy
     from rclpy.node import Node
     from rclpy.action import ActionClient
+    from rclpy.qos import QoSProfile, DurabilityPolicy
     from geometry_msgs.msg import Twist, PoseStamped
     from nav_msgs.msg import OccupancyGrid, Odometry, Path
     from sensor_msgs.msg import Image, LaserScan
@@ -19,6 +20,10 @@ try:
     ROS_AVAILABLE = True
 except ImportError:
     ROS_AVAILABLE = False
+    class QoSProfile:
+        def __init__(self, *args, **kwargs): pass
+    class DurabilityPolicy:
+        TRANSIENT_LOCAL = 1
     
     # Fake ROS Node class fallback for Windows standalone development
     class Node:
@@ -80,8 +85,10 @@ except ImportError:
 
 # FastAPI and Uvicorn imports
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
-from fastapi.responses import StreamingResponse, FileResponse
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
+from fastapi.responses import StreamingResponse, FileResponse, RedirectResponse
+from pydantic import BaseModel
+import subprocess
 
 # OpenCV for image processing
 import cv2
@@ -139,6 +146,26 @@ WEB_DIST = _resolve_dist_path()
 # Initialize FastAPI App
 app = FastAPI(title="LIVAR-Bot API Gateway")
 
+# Captive Portal Redirect Middleware
+@app.middleware("http")
+async def captive_portal_middleware(request: Request, call_next):
+    host = request.headers.get("host", "")
+    path = request.url.path
+    
+    # Check if the request is destined for standard local APIs, WebSocket, or local loopback
+    is_local = any(h in host for h in ["192.168.4.1", "localhost", "127.0.0.1", "livar-bot.local"])
+    
+    if not is_local:
+        # Redirect all external domains (like captive.apple.com, connectivitycheck.gstatic.com) to our index page
+        return RedirectResponse(url="http://192.168.4.1:8000/", status_code=302)
+        
+    # Also handle standard connection test paths if they hit 192.168.4.1
+    test_paths = ["/hotspot-detect.html", "/generate_204", "/connecttest.txt", "/ncsi.txt"]
+    if any(p in path for p in test_paths):
+        return RedirectResponse(url="http://192.168.4.1:8000/", status_code=302)
+        
+    return await call_next(request)
+
 from fastapi.middleware.cors import CORSMiddleware
 app.add_middleware(
     CORSMiddleware,
@@ -193,6 +220,96 @@ async def video_stream():
 async def get_status():
     with telemetry_lock:
         return latest_telemetry
+
+class WifiConnectRequest(BaseModel):
+    ssid: str
+    password: str
+
+def run_wifi_connect(ssid: str, password: str):
+    if sys.platform == 'win32':
+        print(f"[Mock] Connecting to Wi-Fi SSID: {ssid}, PASS: {password}")
+        time.sleep(3)
+        return True, "192.168.1.123"
+        
+    try:
+        # 1. Back up current netplan config
+        subprocess.run(["sudo", "cp", "/etc/netplan/50-cloud-init.yaml", "/tmp/netplan_backup.yaml"], check=True)
+        
+        # 2. Write temp netplan config for client mode
+        test_yaml = f"""network:
+  version: 2
+  ethernets:
+    eth0:
+      optional: true
+      dhcp4: true
+  wifis:
+    wlan0:
+      optional: true
+      dhcp4: true
+      access-points:
+        "{ssid}":
+          auth:
+            key-management: "psk"
+            password: "{password}"
+"""
+        with open("/tmp/netplan_test.yaml", "w") as f:
+            f.write(test_yaml)
+            
+        # 3. Stop AP services
+        subprocess.run(["sudo", "systemctl", "stop", "hostapd", "dnsmasq"])
+        
+        # 4. Apply temp netplan config
+        subprocess.run(["sudo", "cp", "/tmp/netplan_test.yaml", "/etc/netplan/50-cloud-init.yaml"], check=True)
+        subprocess.run(["sudo", "chmod", "600", "/etc/netplan/50-cloud-init.yaml"], check=True)
+        subprocess.run(["sudo", "netplan", "apply"])
+        
+        # 5. Wait up to 15 seconds to see if wlan0 gets an IPv4 address
+        success = False
+        ip_addr = ""
+        for _ in range(15):
+            res = subprocess.run(["ip", "-4", "addr", "show", "wlan0"], capture_output=True, text=True)
+            for line in res.stdout.splitlines():
+                if "inet " in line:
+                    parts = line.strip().split()
+                    if len(parts) > 1:
+                        ip_addr = parts[1].split('/')[0]
+                        success = True
+                        break
+            if success:
+                break
+            time.sleep(1)
+            
+        if success:
+            print(f"SUCCESS: Connected to Wi-Fi. IP is {ip_addr}")
+            subprocess.run(["sudo", "systemctl", "disable", "hostapd", "dnsmasq"])
+            subprocess.run(["rm", "-f", "/tmp/netplan_backup.yaml", "/tmp/netplan_test.yaml"])
+            return True, ip_addr
+        else:
+            print("FAILED: Restoring AP mode...")
+            subprocess.run(["sudo", "cp", "/tmp/netplan_backup.yaml", "/etc/netplan/50-cloud-init.yaml"], check=True)
+            subprocess.run(["sudo", "netplan", "apply"])
+            subprocess.run(["sudo", "systemctl", "start", "hostapd", "dnsmasq"])
+            return False, ""
+    except Exception as e:
+        print(f"Wi-Fi connect error: {e}")
+        try:
+            if os.path.exists("/tmp/netplan_backup.yaml"):
+                subprocess.run(["sudo", "cp", "/tmp/netplan_backup.yaml", "/etc/netplan/50-cloud-init.yaml"])
+                subprocess.run(["sudo", "netplan", "apply"])
+            subprocess.run(["sudo", "systemctl", "start", "hostapd", "dnsmasq"])
+        except:
+            pass
+        return False, ""
+
+@app.post("/api/wifi/connect")
+async def wifi_connect(req: WifiConnectRequest):
+    def worker():
+        run_wifi_connect(req.ssid, req.password)
+        
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    
+    return {"status": "connecting", "message": "Robot is connecting. AP will turn off temporarily. If connection fails, AP will restart in 15 seconds."}
 
 @app.websocket("/api/ws")
 async def websocket_endpoint(websocket: WebSocket):
@@ -329,7 +446,11 @@ class WebNode(Node):
         self.auto_clean_pub = self.create_publisher(Bool, '/auto_clean', 10)
         
         if not self.use_mock:
-            self.map_sub = self.create_subscription(OccupancyGrid, '/map', self.map_callback, 10)
+            map_qos = QoSProfile(
+                depth=1,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL
+            )
+            self.map_sub = self.create_subscription(OccupancyGrid, '/map', self.map_callback, map_qos)
             self.odom_sub = self.create_subscription(Odometry, '/odometry/filtered', self.odom_callback, 10)
             self.camera_sub = self.create_subscription(Image, '/camera/image_raw', self.camera_callback, 10)
             self.yolo_sub = self.create_subscription(String, '/yolo_detections', self.yolo_callback, 10)
