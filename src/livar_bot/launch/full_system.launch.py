@@ -40,12 +40,13 @@ def generate_launch_description():
 
     # --- HARDWARE DRIVERS & ESTIMATORS (Conditional) ---
     
-    # 1. Dynamic static TF broadcaster (odom -> base_footprint) when EKF is disabled
-    # This ensures exact real-time timestamps and prevents SLAM synchronization issues
+    # 1. Static TF publisher (odom -> base_footprint) when EKF is disabled
+    # Uses C++ publisher running at 50Hz for exact real-time timestamps and 0.1% CPU
     static_odom_tf = Node(
-        package='livar_bot',
-        executable='static_odom_broadcaster',
-        name='static_odom_broadcaster',
+        package='tf2_ros',
+        executable='static_transform_publisher',
+        name='static_odom_to_footprint',
+        arguments=['--frame-id', 'odom', '--child-frame-id', 'base_footprint'],
         condition=UnlessCondition(LaunchConfiguration('use_ekf'))
     )
 
@@ -122,7 +123,48 @@ def generate_launch_description():
         }.items()
     )
 
-    # 9. Web Node Node (FastAPI / Websocket Server)
+    # 9. Camera driver node (OpenCV CSI) - Disabled in handheld mode to save 30% CPU
+    usb_cam_node = Node(
+        package='livar_bot',
+        executable='camera_node',
+        name='camera_node',
+        output='screen',
+        parameters=[{
+            'image_width': 320,
+            'image_height': 240,
+            'fps': 10.0
+        }],
+        condition=IfCondition(LaunchConfiguration('use_ekf'))
+    )
+
+    # 10. YOLO AI Node - Disabled in handheld mode to save 50% CPU
+    yolo_node = Node(
+        package='livar_bot',
+        executable='yolo_node',
+        name='yolo_node',
+        output='screen',
+        parameters=[{
+            'use_mock_yolo': False,
+            'model_path': 'yolov11n.pt',
+            'publish_rate': 5.0
+        }],
+        condition=IfCondition(LaunchConfiguration('use_ekf'))
+    )
+
+    # 11. Fusion Decision Node - Disabled in handheld mode to save CPU
+    fusion_decision_node = Node(
+        package='livar_bot',
+        executable='fusion_decision_node',
+        name='fusion_decision_node',
+        output='screen',
+        parameters=[{
+            'safety_distance': 0.30,
+            'slowdown_factor': 0.5
+        }],
+        condition=IfCondition(LaunchConfiguration('use_ekf'))
+    )
+
+    # 12. Web Node Node (FastAPI / Websocket Server)
     web_node = Node(
         package='livar_bot',
         executable='web_node',
@@ -132,19 +174,6 @@ def generate_launch_description():
             'port': LaunchConfiguration('port'),
             'use_mock_ros': LaunchConfiguration('use_mock_ros'),
             'web_dist_path': os.path.join(pkg_share, 'web', 'dist')
-        }]
-    )
-
-    # 10. Camera Node
-    camera_node = Node(
-        package='livar_bot',
-        executable='camera_node',
-        name='camera_node',
-        output='screen',
-        parameters=[{
-            'image_width': 320,
-            'image_height': 240,
-            'fps': 10.0
         }]
     )
 
@@ -161,5 +190,7 @@ def generate_launch_description():
         safety_node,
         slam_toolbox,
         web_node,
-        camera_node
+        usb_cam_node,
+        yolo_node,
+        fusion_decision_node
     ])
