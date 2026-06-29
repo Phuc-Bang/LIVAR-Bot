@@ -54,6 +54,8 @@ setup(
             'web_node = livar_bot.web_node:main',
             'camera_node = livar_bot.camera_node:main',
             'explorer_node = livar_bot.explorer_node:main',
+            'static_odom_broadcaster = livar_bot.static_odom_broadcaster:main',
+            'relocalization_node = livar_bot.relocalization_node:main',
         ],
     },
 )

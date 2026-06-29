@@ -149,7 +149,9 @@ def test_web_node_initialization(web_node):
 
 
 def test_api_status():
-    client = TestClient(app)
+    # base_url host must be "local" — captive_portal_middleware 302-redirects any
+    # non-local Host (TestClient defaults to "testserver", which would redirect).
+    client = TestClient(app, base_url="http://localhost")
     response = client.get("/api/status")
     assert response.status_code == 200
     
@@ -160,12 +162,29 @@ def test_api_status():
     assert "yolo_emergency" in data
 
 
-def test_api_stream():
-    client = TestClient(app)
-    response = client.get("/api/stream")
-    # MJPEG stream should return successful multi-part boundary stream
-    assert response.status_code == 200
-    assert "multipart/x-mixed-replace" in response.headers["content-type"]
+def test_api_stream_route_registered():
+    # /api/stream returns an *infinite* MJPEG generator. Going through TestClient
+    # hangs the suite forever (it waits for the stream to end). Instead verify the
+    # route is wired, then exercise the generator directly below.
+    paths = {route.path for route in app.routes}
+    assert "/api/stream" in paths
+
+
+def test_mjpeg_generator_yields_frame():
+    import asyncio
+    from livar_bot.web_node import mjpeg_generator
+
+    async def first_chunk():
+        gen = mjpeg_generator()
+        try:
+            return await gen.__anext__()
+        finally:
+            await gen.aclose()
+
+    chunk = asyncio.run(first_chunk())
+    # Each MJPEG part carries the multipart boundary and a JPEG payload header.
+    assert b'--frame' in chunk
+    assert b'image/jpeg' in chunk
 
 
 def test_handle_web_teleop(web_node):

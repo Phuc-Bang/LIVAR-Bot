@@ -4,6 +4,7 @@ import MapView from './components/MapView';
 import CameraView from './components/CameraView';
 import VirtualJoystick from './components/VirtualJoystick';
 import TelemetryPanel from './components/TelemetryPanel';
+import WifiConfigPanel from './components/WifiConfigPanel';
 
 export default function App() {
   const [connected, setConnected] = useState(false);
@@ -15,6 +16,7 @@ export default function App() {
   const [yoloEmergency, setYoloEmergency] = useState(false);
   const [yoloDetections, setYoloDetections] = useState([]);
   const [lidarScan, setLidarScan] = useState([]);
+  const [tfTree, setTfTree] = useState({});
 
   // Map states
   const [mapData, setMapData] = useState([]);
@@ -74,6 +76,7 @@ export default function App() {
             if (msg.cpu_temp) setCpuTemp(msg.cpu_temp);
             if (msg.battery_level) setBatteryLevel(msg.battery_level);
             if (msg.is_cleaning !== undefined) setIsCleaning(msg.is_cleaning);
+            if (msg.tf_tree) setTfTree(msg.tf_tree);
           } else if (msg.type === 'map') {
             if (msg.map_data) setMapData(msg.map_data);
             if (msg.map_info) setMapInfo(msg.map_info);
@@ -197,7 +200,7 @@ export default function App() {
         />
 
         <TelemetryPanel
-          telemetry={{ robot_pose: robotPose, velocity: velocity }}
+          telemetry={{ robot_pose: robotPose, velocity: velocity, tf_tree: tfTree }}
           yoloDetections={yoloDetections}
           isEmergency={lidarEmergency}
           hasYoloEmergency={yoloEmergency}
@@ -228,6 +231,7 @@ export default function App() {
             <span>{isCleaning ? 'DỪNG LẠI' : 'TỰ ĐỘNG'}</span>
           </button>
         </div>
+        <WifiConfigPanel />
       </div>
     </div>
   );

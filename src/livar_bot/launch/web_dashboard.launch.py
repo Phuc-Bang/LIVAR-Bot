@@ -36,17 +36,16 @@ def generate_launch_description():
         )
     )
 
-    # 3. usb_cam driver node
+    # 3. camera driver node (OpenCV CSI)
     usb_cam_node = Node(
-        package='usb_cam',
-        executable='usb_cam_node_exe',
-        name='usb_cam',
+        package='livar_bot',
+        executable='camera_node',
+        name='camera_node',
         output='screen',
         parameters=[{
             'image_width': 320,
             'image_height': 240,
-            'pixel_format': 'yuyv',
-            'camera_frame_id': 'camera_link',
+            'fps': 10.0
         }]
     )
 

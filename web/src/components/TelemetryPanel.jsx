@@ -180,6 +180,81 @@ export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency,
           </div>
         </div>
       </div>
+      
+      {/* TF Tree Diagnostics (REP-105) */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <span className="telemetry-label" style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>Cây Hệ Tọa Độ (REP-105 Compliant)</span>
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '4px',
+          padding: '10px 12px',
+          borderRadius: '10px',
+          background: 'rgba(255, 255, 255, 0.01)',
+          border: '1px solid rgba(255, 255, 255, 0.02)',
+          fontFamily: 'monospace',
+          fontSize: '11px',
+          color: 'rgba(255, 255, 255, 0.8)'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span style={{ color: '#10b981' }}>●</span>
+            <span style={{ fontWeight: 'bold', color: '#3b82f6' }}>map</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: '14px', borderLeft: '1px dashed rgba(255, 255, 255, 0.1)', marginLeft: '4px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '2px 0' }}>
+              <span style={{ color: telemetry.tf_tree?.map_to_odom?.includes('Active') ? '#10b981' : '#ef4444' }}>
+                {telemetry.tf_tree?.map_to_odom?.includes('Active') ? '└─●' : '└─○'}
+              </span>
+              <span style={{ fontWeight: 'bold', color: '#10b981' }}>odom</span>
+              <span style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>
+                {telemetry.tf_tree?.map_to_odom ? telemetry.tf_tree.map_to_odom.replace('Active', '') : 'Offline'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: '22px', borderLeft: '1px dashed rgba(255, 255, 255, 0.1)', marginLeft: '13px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '2px 0' }}>
+                <span style={{ color: telemetry.tf_tree?.odom_to_base_footprint?.includes('Active') ? '#10b981' : '#ef4444' }}>
+                  {telemetry.tf_tree?.odom_to_base_footprint?.includes('Active') ? '└─●' : '└─○'}
+                </span>
+                <span style={{ fontWeight: 'bold', color: '#f59e0b' }}>base_footprint</span>
+                <span style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>
+                  {telemetry.tf_tree?.odom_to_base_footprint ? telemetry.tf_tree.odom_to_base_footprint.replace('Active', '') : 'Offline'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: '22px', borderLeft: '1px dashed rgba(255, 255, 255, 0.1)', marginLeft: '13px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '2px 0' }}>
+                  <span style={{ color: telemetry.tf_tree?.base_footprint_to_base_link?.includes('Active') ? '#10b981' : '#ef4444' }}>
+                    {telemetry.tf_tree?.base_footprint_to_base_link?.includes('Active') ? '└─●' : '└─○'}
+                  </span>
+                  <span style={{ fontWeight: 'bold', color: '#a855f7' }}>base_link</span>
+                  <span style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>
+                    {telemetry.tf_tree?.base_footprint_to_base_link ? telemetry.tf_tree.base_footprint_to_base_link.replace('Active', '') : 'Offline'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', paddingLeft: '22px', borderLeft: '1px dashed rgba(255, 255, 255, 0.1)', marginLeft: '13px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '2px 0' }}>
+                    <span style={{ color: telemetry.tf_tree?.base_link_to_laser_frame?.includes('Active') ? '#10b981' : '#ef4444' }}>
+                      {telemetry.tf_tree?.base_link_to_laser_frame?.includes('Active') ? '├──●' : '├──○'}
+                    </span>
+                    <span style={{ color: '#ec4899' }}>laser_frame</span>
+                    <span style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>
+                      {telemetry.tf_tree?.base_link_to_laser_frame ? telemetry.tf_tree.base_link_to_laser_frame.replace('Active', '') : 'Offline'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', margin: '2px 0' }}>
+                    <span style={{ color: telemetry.tf_tree?.base_link_to_imu_link?.includes('Active') ? '#10b981' : '#ef4444' }}>
+                      {telemetry.tf_tree?.base_link_to_imu_link?.includes('Active') ? '└──●' : '└──○'}
+                    </span>
+                    <span style={{ color: '#06b6d4' }}>imu_link</span>
+                    <span style={{ fontSize: '10px', color: 'var(--color-text-secondary)' }}>
+                      {telemetry.tf_tree?.base_link_to_imu_link ? telemetry.tf_tree.base_link_to_imu_link.replace('Active', '') : 'Offline'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
 
       {/* Trạng thái an toàn */}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>

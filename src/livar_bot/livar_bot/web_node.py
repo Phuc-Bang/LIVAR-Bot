@@ -17,6 +17,7 @@ try:
     from sensor_msgs.msg import Image, LaserScan
     from std_msgs.msg import String, Bool
     from nav2_msgs.action import NavigateToPose
+    from tf2_ros import TransformException, Buffer, TransformListener
     ROS_AVAILABLE = True
 except ImportError:
     ROS_AVAILABLE = False
@@ -24,6 +25,11 @@ except ImportError:
         def __init__(self, *args, **kwargs): pass
     class DurabilityPolicy:
         TRANSIENT_LOCAL = 1
+    class TransformException(Exception): pass
+    class Buffer:
+        def __init__(self, *args, **kwargs): pass
+    class TransformListener:
+        def __init__(self, *args, **kwargs): pass
     
     # Fake ROS Node class fallback for Windows standalone development
     class Node:
@@ -105,7 +111,8 @@ latest_telemetry: Dict[str, Any] = {
     "lidar_scan": [],
     "cpu_temp": 42.0,
     "battery_level": 98,
-    "is_cleaning": False
+    "is_cleaning": False,
+    "tf_tree": {}
 }
 
 latest_map: Dict[str, Any] = {
@@ -460,6 +467,15 @@ class WebNode(Node):
             # clicking the map (same action RViz's "2D Goal Pose" drives).
             self.nav_action_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
             self._nav_goal_handle = None
+            
+            # TF Listener
+            self.tf_buffer = Buffer()
+            self.tf_listener = TransformListener(self.tf_buffer, self)
+            # Timer to check TF diagnostics (1Hz)
+            self.create_timer(1.0, self.update_tf_diagnostics)
+            # Timer to update robot pose from TF (10Hz)
+            self.create_timer(0.1, self.update_robot_pose_from_tf)
+            
             self.get_logger().info("WebNode initialized in REAL ROS2 mode.")
         else:
             self.get_logger().info("WebNode initialized in MOCK ROS2 simulation mode.")
@@ -482,6 +498,62 @@ class WebNode(Node):
             uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
         except Exception as e:
             self.get_logger().error(f"Failed to start FastAPI server: {e}")
+
+    def update_tf_diagnostics(self):
+        if self.use_mock:
+            return
+            
+        frames = [
+            ("map", "odom", "map_to_odom"),
+            ("odom", "base_footprint", "odom_to_base_footprint"),
+            ("base_footprint", "base_link", "base_footprint_to_base_link"),
+            ("base_link", "laser_frame", "base_link_to_laser_frame"),
+            ("base_link", "imu_link", "base_link_to_imu_link")
+        ]
+        
+        tf_status = {}
+        for parent, child, key in frames:
+            try:
+                # Lookup latest transform
+                trans = self.tf_buffer.lookup_transform(parent, child, rclpy.time.Time())
+                x = trans.transform.translation.x
+                y = trans.transform.translation.y
+                z = trans.transform.translation.z
+                tf_status[key] = f"Active (xyz: {x:.2f}, {y:.2f}, {z:.2f})"
+            except Exception:
+                tf_status[key] = "Offline"
+                
+        with telemetry_lock:
+            latest_telemetry["tf_tree"] = tf_status
+
+    def update_robot_pose_from_tf(self):
+        if self.use_mock:
+            return
+            
+        try:
+            # Lookup robot location (base_footprint) relative to map
+            target_frame = "base_footprint"
+            # Fallback to base_link if base_footprint doesn't exist
+            if not self.tf_buffer.can_transform("map", target_frame, rclpy.time.Time(), timeout=rclpy.duration.Duration(seconds=0.1)):
+                target_frame = "base_link"
+                
+            trans = self.tf_buffer.lookup_transform("map", target_frame, rclpy.time.Time())
+            
+            x = trans.transform.translation.x
+            y = trans.transform.translation.y
+            
+            # Extract yaw from quaternion
+            q = trans.transform.rotation
+            siny_cosp = 2 * (q.w * q.z + q.x * q.y)
+            cosy_cosp = 1 - 2 * (q.y * q.y + q.z * q.z)
+            yaw = math.atan2(siny_cosp, cosy_cosp)
+            
+            with telemetry_lock:
+                latest_telemetry["robot_pose"]["x"] = x
+                latest_telemetry["robot_pose"]["y"] = y
+                latest_telemetry["robot_pose"]["theta"] = yaw
+        except Exception:
+            pass
 
     # --- Real ROS2 Callbacks ---
     def map_callback(self, msg: OccupancyGrid):
@@ -506,16 +578,7 @@ class WebNode(Node):
     def odom_callback(self, msg: Odometry):
         global latest_telemetry
         with telemetry_lock:
-            latest_telemetry["robot_pose"]["x"] = msg.pose.pose.position.x
-            latest_telemetry["robot_pose"]["y"] = msg.pose.pose.position.y
-            # Convert quaternion to yaw/theta
-            q = msg.pose.pose.orientation
-            siny_cosp = 2 * (q.w * q.z + q.x * q.y)
-            cosy_cosp = 1 - 2 * (q.y * q.y + q.z * q.z)
-            yaw = math.atan2(siny_cosp, cosy_cosp)
-            latest_telemetry["robot_pose"]["theta"] = yaw
-            
-            # Update current velocities
+            # Update current velocities from Odometry
             latest_telemetry["velocity"]["linear"] = msg.twist.twist.linear.x
             latest_telemetry["velocity"]["angular"] = msg.twist.twist.angular.z
 
@@ -784,6 +847,15 @@ class WebNode(Node):
             latest_telemetry["robot_pose"]["x"] = x
             latest_telemetry["robot_pose"]["y"] = y
             latest_telemetry["robot_pose"]["theta"] = theta
+            
+            # Simulate TF Tree diagnostics for mockup visualization
+            latest_telemetry["tf_tree"] = {
+                "map_to_odom": "Active (xyz: 0.00, 0.00, 0.00)",
+                "odom_to_base_footprint": f"Active (xyz: {x:.2f}, {y:.2f}, 0.00)",
+                "base_footprint_to_base_link": "Active (xyz: 0.00, 0.00, 0.04)",
+                "base_link_to_laser_frame": "Active (xyz: 0.00, 0.00, 0.08)",
+                "base_link_to_imu_link": "Active (xyz: 0.00, 0.00, 0.02)"
+            }
             
             # 2. Generate simulated LiDAR scans
             points = []

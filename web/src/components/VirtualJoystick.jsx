@@ -1,4 +1,5 @@
-import React, { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
+import { Gamepad2 } from 'lucide-react';
 
 export default function VirtualJoystick({ onMove }) {
   const containerRef = useRef(null);
@@ -73,7 +74,7 @@ export default function VirtualJoystick({ onMove }) {
     <div className="bento-card col-4">
       <div className="card-header">
         <div className="card-title">
-          <span>🕹️</span> Điều khiển Thủ công
+          <Gamepad2 size={18} strokeWidth={2} aria-hidden="true" /> Điều khiển Thủ công
         </div>
         <div className="card-subtitle">VIRTUAL JOYSTICK</div>
       </div>

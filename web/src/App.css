@@ -286,6 +286,89 @@ body {
   background: rgba(255, 255, 255, 0.1);
 }
 
+.map-btn.active {
+  background: var(--color-amber-glow);
+  color: var(--color-amber);
+}
+
+.map-controls-divider {
+  width: 1px;
+  align-self: stretch;
+  margin: 4px 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+/* Goal-mode hint banner */
+.map-hint {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--color-amber);
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  border: 1px solid var(--color-amber);
+}
+
+/* Navigation status pill */
+.map-status {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.7);
+  color: var(--status-color, var(--color-text-primary));
+  padding: 6px 10px 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  font-family: var(--font-mono);
+  border: 1px solid var(--status-color, var(--border-color));
+}
+
+.map-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--status-color, var(--color-text-primary));
+  box-shadow: 0 0 8px var(--status-color, transparent);
+}
+
+.map-status-cancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+  margin-left: 2px;
+  border-radius: 4px;
+  opacity: 0.7;
+  transition: var(--transition-smooth);
+}
+
+.map-status-cancel:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* brand-logo wraps an SVG icon now; keep the float, normalize alignment */
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-emerald);
+}
+
 /* Telemetry styling */
 .telemetry-grid {
   display: grid;

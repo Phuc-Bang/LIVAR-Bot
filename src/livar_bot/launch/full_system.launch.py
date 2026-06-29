@@ -41,12 +41,12 @@ def generate_launch_description():
     # --- HARDWARE DRIVERS & ESTIMATORS (Conditional) ---
     
     # 1. Static TF publisher (odom -> base_footprint) when EKF is disabled
-    # Uses C++ publisher running at 50Hz for exact real-time timestamps and 0.1% CPU
+    # Uses position-based arguments for 100% compatibility across ROS2 versions
     static_odom_tf = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
         name='static_odom_to_footprint',
-        arguments=['--frame-id', 'odom', '--child-frame-id', 'base_footprint'],
+        arguments=['0', '0', '0', '0', '0', '0', 'odom', 'base_footprint'],
         condition=UnlessCondition(LaunchConfiguration('use_ekf'))
     )
 
@@ -113,14 +113,13 @@ def generate_launch_description():
     )
 
     # 8. SLAM Toolbox Node (Auto mapping & localization)
-    slam_toolbox = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(
-            os.path.join(get_package_share_directory('slam_toolbox'), 'launch', 'online_async_launch.py')
-        ),
-        launch_arguments={
-            'slam_params_file': slam_config_path,
-            'use_sim_time': 'false'
-        }.items()
+    # Declared directly as a Node to prevent duplicate lifecycle transition bugs in ROS2 Jazzy
+    slam_toolbox = Node(
+        package='slam_toolbox',
+        executable='async_slam_toolbox_node',
+        name='slam_toolbox',
+        output='screen',
+        parameters=[slam_config_path, {'use_sim_time': False}]
     )
 
     # 9. Camera driver node (OpenCV CSI) - Disabled in handheld mode to save 30% CPU

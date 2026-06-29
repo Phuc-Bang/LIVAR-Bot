@@ -1,60 +1,94 @@
+"""
+Nav2 launch — dùng kèm SLAM (slam.launch.py phải chạy trước).
+SLAM cung cấp /map + localization; file này launch planner/controller/bt_navigator.
+Không khởi AMCL hay map_server.
+"""
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument
-from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.actions import DeclareLaunchArgument
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-def generate_launch_description():
-    pkg_share = get_package_share_directory('livar_bot')
-    
-    # Path to nav2 params
-    nav2_params_file = os.path.join(pkg_share, 'config', 'nav2_params.yaml')
-    
-    # Declared Arguments
-    map_dir = DeclareLaunchArgument(
-        'map',
-        default_value=os.path.join(pkg_share, 'maps', 'map.yaml'),
-        description='Full path to map file to load'
-    )
 
-    # Launch Nav2 Stack
-    nav2_bringup_dir = get_package_share_directory('nav2_bringup')
-    nav2_launch_path = os.path.join(nav2_bringup_dir, 'launch', 'bringup_launch.py')
+def generate_launch_description():
+    pkg = get_package_share_directory('livar_bot')
+    nav2_params = os.path.join(pkg, 'config', 'nav2_params.yaml')
+
+    use_sim_time = LaunchConfiguration('use_sim_time', default='false')
 
     return LaunchDescription([
-        map_dir,
-        # Launch Safety Node and robot base drivers
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(pkg_share, 'launch', 'odom_imu.launch.py'))
-        ),
+        DeclareLaunchArgument('use_sim_time', default_value='false'),
+
         Node(
-            package='sllidar_ros2',
-            executable='sllidar_node',
-            name='sllidar_node',
+            package='nav2_controller',
+            executable='controller_server',
+            name='controller_server',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+        ),
+
+        Node(
+            package='nav2_planner',
+            executable='planner_server',
+            name='planner_server',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+        ),
+
+        Node(
+            package='nav2_behaviors',
+            executable='behavior_server',
+            name='behavior_server',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+        ),
+
+        Node(
+            package='nav2_bt_navigator',
+            executable='bt_navigator',
+            name='bt_navigator',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+        ),
+
+        Node(
+            package='nav2_waypoint_follower',
+            executable='waypoint_follower',
+            name='waypoint_follower',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+        ),
+
+        Node(
+            package='nav2_velocity_smoother',
+            executable='velocity_smoother',
+            name='velocity_smoother',
+            output='screen',
+            parameters=[nav2_params, {'use_sim_time': use_sim_time}],
+            remappings=[
+                ('cmd_vel', 'cmd_vel_nav'),
+                ('cmd_vel_smoothed', 'cmd_vel'),
+            ],
+        ),
+
+        # lifecycle_manager quản lý tất cả nav2 nodes
+        Node(
+            package='nav2_lifecycle_manager',
+            executable='lifecycle_manager',
+            name='lifecycle_manager_navigation',
             output='screen',
             parameters=[{
-                'channel_type': 'serial',
-                'serial_port': '/dev/ttyUSB0',
-                'serial_baudrate': 115200,
-                'frame_id': 'laser_frame',
-                'inverted': False,
-                'angle_compensate': True,
-            }]
+                'use_sim_time': use_sim_time,
+                'autostart': True,
+                'node_names': [
+                    'controller_server',
+                    'planner_server',
+                    'behavior_server',
+                    'bt_navigator',
+                    'waypoint_follower',
+                    'velocity_smoother',
+                ],
+            }],
         ),
-        Node(
-            package='livar_bot',
-            executable='safety_node',
-            name='safety_node',
-            output='screen'
-        ),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(nav2_launch_path),
-            launch_arguments={
-                'map': LaunchConfiguration('map'),
-                'use_sim_time': 'false',
-                'params_file': nav2_params_file
-            }.items()
-        )
     ])
