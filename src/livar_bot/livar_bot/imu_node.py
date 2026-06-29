@@ -37,11 +37,19 @@ class IMUNode(Node):
             self.bus = MockSMBus(self.bus_num)
             self.get_logger().info("IMUNode started in MOCK I2C Mode.")
         else:
-            import smbus2
-            self.bus = smbus2.SMBus(self.bus_num)
-            # Wake up MPU-6050 (PWR_MGMT_1 = 0x6B)
-            self.bus.write_byte_data(self.device_address, 0x6B, 0x00)
-            self.get_logger().info("IMUNode started in PHYSICAL I2C Mode.")
+            try:
+                import smbus2
+                self.bus = smbus2.SMBus(self.bus_num)
+                # Wake up MPU-6050 (PWR_MGMT_1 = 0x6B)
+                self.bus.write_byte_data(self.device_address, 0x6B, 0x00)
+                self.get_logger().info("IMUNode started in PHYSICAL I2C Mode.")
+            except Exception as e:
+                self.get_logger().warn(
+                    f"Physical IMU not found at {hex(self.device_address)} (Error: {e}). "
+                    "Automatically falling back to MOCK IMU Mode!"
+                )
+                self.use_mock = True
+                self.bus = MockSMBus(self.bus_num)
 
         self.timer = self.create_timer(1.0 / rate, self.timer_callback)
 
