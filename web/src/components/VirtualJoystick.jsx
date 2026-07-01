@@ -71,7 +71,7 @@ export default function VirtualJoystick({ onMove }) {
   }, [dragging, onMove]);
 
   return (
-    <div className="bento-card col-4">
+    <div className="bento-card col-3">
       <div className="card-header">
         <div className="card-title">
           <Gamepad2 size={18} strokeWidth={2} aria-hidden="true" /> Điều khiển Thủ công

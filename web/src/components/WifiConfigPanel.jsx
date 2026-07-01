@@ -41,7 +41,7 @@ export default function WifiConfigPanel() {
   };
 
   return (
-    <div className="bento-card col-4" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+    <div className="bento-card col-3" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
       <div className="card-header">
         <div className="card-title">
           <Wifi size={18} strokeWidth={2} aria-hidden="true" style={{ color: '#10b981' }} /> Cấu hình Wi-Fi Robot

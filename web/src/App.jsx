@@ -164,7 +164,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="status-bar">
+        <div className="status-bar" style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
           <div className="status-item">
             <span>CPU:</span>
             <span style={{ color: cpuTemp > 60 ? 'var(--color-coral)' : 'white' }}>
@@ -181,6 +181,40 @@ export default function App() {
             <span className={`status-indicator ${connected ? 'connected' : 'disconnected'}`}></span>
             <span>{connected ? 'CONNECTED' : 'DISCONNECTED'}</span>
           </div>
+
+          {/* Quick Action Mode Toggle button */}
+          <button
+            className={`action-button-header ${isCleaning ? 'active-cleaning' : 'idle-cleaning'}`}
+            onClick={toggleClean}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '8px',
+              fontSize: '12px',
+              fontWeight: '600',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              cursor: 'pointer',
+              border: '1px solid',
+              transition: 'var(--transition-smooth)',
+              fontFamily: 'var(--font-sans)'
+            }}
+          >
+            {isCleaning
+              ? (
+                <>
+                  <span className="pulse-dot-red"></span>
+                  <Square size={13} strokeWidth={2.5} fill="white" aria-hidden="true" />
+                  <span>DỪNG KHẨN CẤP</span>
+                </>
+              )
+              : (
+                <>
+                  <Play size={13} strokeWidth={2.5} fill="currentColor" aria-hidden="true" />
+                  <span>TỰ ĐỘNG CHẠY</span>
+                </>
+              )}
+          </button>
         </div>
       </header>
 
@@ -208,29 +242,14 @@ export default function App() {
           batteryLevel={batteryLevel}
         />
 
-        {/* Row 2: Camera (col-6) + Joystick (col-4) + Auto Action (col-2) */}
+        {/* Row 2: Camera (col-6) + Joystick (col-3) + Wifi Config (col-3) */}
         <CameraView
           isEmergency={lidarEmergency}
           hasYoloEmergency={yoloEmergency}
         />
 
         <VirtualJoystick onMove={sendTeleop} />
-
-        <div className="bento-card col-2" style={{ justifyContent: 'center' }}>
-          <div className="card-header" style={{ marginBottom: '8px' }}>
-            <div className="card-title">Chế độ</div>
-          </div>
-          <button
-            className={`action-button ${isCleaning ? 'danger' : 'primary'}`}
-            onClick={toggleClean}
-            style={{ height: '80px', display: 'flex', flexDirection: 'column', gap: '8px' }}
-          >
-            {isCleaning
-              ? <Square size={20} strokeWidth={2} aria-hidden="true" />
-              : <Play size={20} strokeWidth={2} aria-hidden="true" />}
-            <span>{isCleaning ? 'DỪNG LẠI' : 'TỰ ĐỘNG'}</span>
-          </button>
-        </div>
+        
         <WifiConfigPanel />
       </div>
     </div>
