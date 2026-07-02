@@ -237,7 +237,7 @@ body {
   position: relative;
   width: 100%;
   aspect-ratio: 1/1;
-  background-color: #0d0d0f;
+  background-color: #1a1d21;
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-color);

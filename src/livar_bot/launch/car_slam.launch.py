@@ -43,9 +43,11 @@ def generate_launch_description():
     esp32_dev = LaunchConfiguration('esp32_dev')
 
     # Auto-detect LiDAR serial port (ESP32 dùng cổng riêng esp32_dev)
-    serial_port_path = '/dev/ttyUSB0'
-    if not os.path.exists('/dev/ttyUSB0') and os.path.exists('/dev/ttyUSB1'):
-        serial_port_path = '/dev/ttyUSB1'
+    serial_port_path = '/dev/rplidar'
+    if not os.path.exists('/dev/rplidar'):
+        serial_port_path = '/dev/ttyUSB0'
+        if not os.path.exists('/dev/ttyUSB0') and os.path.exists('/dev/ttyUSB1'):
+            serial_port_path = '/dev/ttyUSB1'
 
     # 1. TF tree từ URDF
     robot_state_publisher = IncludeLaunchDescription(

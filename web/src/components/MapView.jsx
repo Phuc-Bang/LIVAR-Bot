@@ -31,32 +31,45 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     offCanvas.height = mHeight;
     const offCtx = offCanvas.getContext('2d');
     const imgData = offCtx.createImageData(mWidth, mHeight);
+
+    const isWall = (x, y) => {
+      if (x < 0 || x >= mWidth || y < 0 || y >= mHeight) return false;
+      return mapData[x + y * mWidth] >= 50;
+    };
+
     for (let y = 0; y < mHeight; y++) {
       for (let x = 0; x < mWidth; x++) {
         const mapIdx = x + y * mWidth;
         const val = mapData[mapIdx];
         const offscreenY = mHeight - 1 - y;
         const idx = (x + offscreenY * mWidth) * 4;
+
         if (val === -1) {
-          imgData.data[idx] = 8;
-          imgData.data[idx + 1] = 10;
-          imgData.data[idx + 2] = 14;
-          imgData.data[idx + 3] = 0;
-        } else if (val === 0) {
-          imgData.data[idx] = 0;
-          imgData.data[idx + 1] = 240;
-          imgData.data[idx + 2] = 255;
-          imgData.data[idx + 3] = 12;
-        } else if (val > 65) {
-          imgData.data[idx] = 0;
-          imgData.data[idx + 1] = 240;
-          imgData.data[idx + 2] = 255;
+          // Vùng chưa quét: tối, đồng màu nền canvas
+          imgData.data[idx] = 21;
+          imgData.data[idx + 1] = 24;
+          imgData.data[idx + 2] = 27;
+          imgData.data[idx + 3] = 255;
+        } else if (val < 50) {
+          // Sàn đã quét (free space): trắng/xám rất nhạt
+          imgData.data[idx] = 232;
+          imgData.data[idx + 1] = 234;
+          imgData.data[idx + 2] = 237;
           imgData.data[idx + 3] = 255;
         } else {
-          imgData.data[idx] = 0;
-          imgData.data[idx + 1] = 150;
-          imgData.data[idx + 2] = 255;
-          imgData.data[idx + 3] = 40;
+          // Tường: chỉ tô đậm ô biên (giáp free/unknown) để ra viền mỏng,
+          // ô nằm sâu trong khối tường giữ màu như free space (không lộ khối đặc).
+          const edge = !isWall(x - 1, y) || !isWall(x + 1, y) || !isWall(x, y - 1) || !isWall(x, y + 1);
+          if (edge) {
+            imgData.data[idx] = 15;
+            imgData.data[idx + 1] = 23;
+            imgData.data[idx + 2] = 42;
+          } else {
+            imgData.data[idx] = 232;
+            imgData.data[idx + 1] = 234;
+            imgData.data[idx + 2] = 237;
+          }
+          imgData.data[idx + 3] = 255;
         }
       }
     }
@@ -129,32 +142,8 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     const width = rect.width;
     const height = rect.height;
 
-    ctx.fillStyle = '#080a0e';
+    ctx.fillStyle = '#1a1d21';
     ctx.fillRect(0, 0, width, height);
-
-    // Vẽ nền lưới ma trận động (Cyberpunk Grid)
-    ctx.save();
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.025)'; // Màu xanh cyan cực mờ
-    ctx.lineWidth = 1;
-    const gridSize = 40; // Khoảng cách lưới cơ bản (px)
-    
-    // Tính toán offset dịch chuyển lưới dựa trên pan
-    const startX = (pan.x % gridSize) - gridSize;
-    const startY = (pan.y % gridSize) - gridSize;
-    
-    for (let x = startX; x < width; x += gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
-      ctx.stroke();
-    }
-    for (let y = startY; y < height; y += gridSize) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
-    ctx.restore();
 
     ctx.save();
     // Center + pan + zoom. Negative Y scale flips axis so ROS world coords (Y-up) work naturally.
@@ -168,14 +157,12 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
       ctx.save();
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      ctx.shadowBlur = 15;
-      ctx.shadowColor = '#00f0ff';
       ctx.translate(origin_x, origin_y + mHeight * resolution);
       ctx.scale(resolution, -resolution);
       ctx.drawImage(offCanvas, 0, 0);
       ctx.restore();
     } else {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.04)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 0.02;
       for (let i = -10; i <= 10; i++) {
         ctx.beginPath(); ctx.moveTo(i, -10); ctx.lineTo(i, 10); ctx.stroke();
@@ -267,64 +254,40 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
       ctx.translate(rx, ry);
       ctx.rotate(-rtheta);
 
-      // 1. Vẽ tia laser quét dạng Gradient nhạt và mờ dần ra xa
+      // 1. Tia laser quét, rất nhạt để không lấn át map
       lidarScan.forEach((pt) => {
         const grad = ctx.createLinearGradient(0, 0, pt.x, pt.y);
-        grad.addColorStop(0, 'rgba(239, 68, 68, 0.12)'); // nhạt ở tâm robot
-        grad.addColorStop(1, 'rgba(239, 68, 68, 0.01)'); // tắt hẳn ở điểm cuối
-        
+        grad.addColorStop(0, 'rgba(239, 68, 68, 0.05)');
+        grad.addColorStop(1, 'rgba(239, 68, 68, 0.01)');
+
         ctx.strokeStyle = grad;
-        ctx.lineWidth = 0.012;
+        ctx.lineWidth = 0.008;
         ctx.beginPath();
         ctx.moveTo(0, 0);
         ctx.lineTo(pt.x, pt.y);
         ctx.stroke();
       });
 
-      // 2. Vẽ các hạt va chạm LiDAR màu đỏ phát sáng rực rỡ (Red Glow Particles)
-      ctx.save();
-      ctx.shadowBlur = 8;
-      ctx.shadowColor = 'rgb(239, 68, 68)';
-      ctx.fillStyle = 'rgb(239, 68, 68)';
+      // 2. Điểm va chạm LiDAR, không glow
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
       lidarScan.forEach((pt) => {
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, 0.022, 0, 2 * Math.PI);
+        ctx.arc(pt.x, pt.y, 0.018, 0, 2 * Math.PI);
         ctx.fill();
       });
-      ctx.restore();
-      
+
       ctx.restore();
     }
 
-    // --- Radar Sweeper & Pulse Wave (drawn around robot) ---
-    // 1. Vòng sóng Pulse định vị lan tỏa và mờ dần (chu kỳ 2s)
-    const pulseRadius = (animTime % 2.0) * 0.8; // bán kính từ 0 đến 0.8m
-    const pulseAlpha = 1.0 - (animTime % 2.0) / 2.0; // mờ dần theo thời gian
+    // --- Pulse nhẹ quanh robot (chu kỳ 2s) ---
+    const pulseRadius = (animTime % 2.0) * 0.8;
+    const pulseAlpha = 1.0 - (animTime % 2.0) / 2.0;
     ctx.save();
     ctx.beginPath();
     ctx.arc(rx, ry, pulseRadius, 0, 2 * Math.PI);
-    ctx.strokeStyle = `rgba(0, 240, 255, ${pulseAlpha * 0.4})`;
+    ctx.strokeStyle = `rgba(16, 185, 129, ${pulseAlpha * 0.25})`;
     ctx.lineWidth = 0.015;
     ctx.stroke();
-    ctx.restore();
-
-    // 2. Tia quét Radar xoay tròn 360 độ xung quanh robot
-    const sweepAngle = animTime * 1.5; // tốc độ xoay radar
-    ctx.save();
-    ctx.translate(rx, ry);
-    ctx.rotate(-sweepAngle);
-    
-    // Tạo hình quạt phát sáng mờ dần từ robot ra ngoài 1.2m
-    const radarGrad = ctx.createRadialGradient(0, 0, 0, 0, 0, 1.2);
-    radarGrad.addColorStop(0, 'rgba(0, 240, 255, 0.2)');
-    radarGrad.addColorStop(1, 'rgba(0, 240, 255, 0.0)');
-    ctx.fillStyle = radarGrad;
-    
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 1.2, 0, Math.PI / 4); // Góc quét 45 độ
-    ctx.closePath();
-    ctx.fill();
     ctx.restore();
 
     // --- Robot body ---
@@ -359,7 +322,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
 
     // Screen-space overlays
     if (!mapOffscreenRef.current) {
-      ctx.fillStyle = 'rgba(161, 161, 170, 0.55)';
+      ctx.fillStyle = 'rgba(200, 205, 210, 0.55)';
       ctx.font = `${Math.min(14, width * 0.03)}px monospace`;
       ctx.textAlign = 'center';
       ctx.fillText('Đang chờ dữ liệu SLAM...', width / 2, height / 2 + 36);
@@ -368,7 +331,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     }
 
     if (mapInfo) {
-      ctx.fillStyle = 'rgba(100, 120, 140, 0.7)';
+      ctx.fillStyle = 'rgba(200, 205, 210, 0.7)';
       ctx.font = '11px monospace';
       ctx.textAlign = 'left';
       ctx.fillText(

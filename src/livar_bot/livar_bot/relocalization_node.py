@@ -3,9 +3,14 @@ relocalization_node — phát hiện "lạc" và tự phục hồi định vị 
 
 Giám sát hiệp phương sai (covariance) của /amcl_pose. Khi độ bất định vượt ngưỡng
 (robot bị bắt cóc/kidnapped, hoặc scan-match kém), node:
-  1. gọi service /reinitialize_global_localization (AMCL phun lại hạt toàn cục),
-  2. xoay tại chỗ qua /cmd_vel_raw để gom thêm quét cho tới khi hội tụ,
-  3. publish trạng thái lên /localization_status (cho dashboard).
+  1. hủy goal navigate_to_pose đang chạy (nếu có) — nhường /cmd_vel_raw, tránh
+     velocity_smoother của Nav2 và lệnh xoay phục hồi ghi chồng lệnh lên nhau,
+  2. gọi service /reinitialize_global_localization (AMCL phun lại hạt toàn cục),
+  3. xoay tại chỗ qua /cmd_vel_raw để gom thêm quét cho tới khi hội tụ,
+  4. publish trạng thái lên /localization_status (cho dashboard).
+
+Không tự gửi lại goal khi hồi phục xong (STATE_TRACKING) — người dùng/dashboard
+phải tự click lại điểm đến.
 
 Có hysteresis (ngưỡng lost > ngưỡng ok) để tránh dao động trạng thái.
 Tuân theo mock pattern của dự án để chạy test trên Windows không có ROS2.
@@ -20,6 +25,7 @@ try:
     from geometry_msgs.msg import PoseWithCovarianceStamped
     from std_msgs.msg import String
     from std_srvs.srv import Empty
+    from action_msgs.srv import CancelGoal
     ROS_AVAILABLE = True
 except ImportError:
     ROS_AVAILABLE = False
@@ -32,6 +38,7 @@ except ImportError:
     class PoseWithCovarianceStamped: pass
     class String: pass
     class Empty: pass
+    class CancelGoal: pass
 
 
 # Chỉ số trong covariance 6x6 (row-major) của PoseWithCovariance: x, y, yaw.
@@ -102,6 +109,12 @@ class RelocalizationNode(Node):
         self.cmd_pub = self.create_publisher(Twist, '/cmd_vel_raw', 10)
         self.status_pub = self.create_publisher(String, '/localization_status', 10)
         self.reinit_client = self.create_client(Empty, '/reinitialize_global_localization')
+        # Hủy goal Nav2 đang chạy khi vào RECOVERING, tránh velocity_smoother và
+        # lệnh xoay phục hồi cùng ghi /cmd_vel_raw không kiểm soát. Gọi thẳng service
+        # cancel_goal của action server (goal_id rỗng = hủy tất cả goal đang active),
+        # không cần ActionClient vì node này không phải bên gửi goal.
+        self.nav_cancel_client = self.create_client(
+            CancelGoal, '/navigate_to_pose/_action/cancel_goal')
 
         self.get_logger().info("RelocalizationNode initialized.")
 
@@ -126,12 +139,23 @@ class RelocalizationNode(Node):
         self.get_logger().warn(f"Localization lost (score={score:.3f}); relocalizing.")
         self.state = STATE_RECOVERING
         self.recovery_started = self._now()
+        self._cancel_nav_goal()
         # EAFP: thử gọi service phun lại hạt; bỏ qua nếu chưa sẵn sàng.
         try:
             if self.reinit_client.service_is_ready():
                 self.reinit_client.call_async(Empty.Request())
         except Exception as e:  # noqa: BLE001 - chỉ log, không để node chết
             self.get_logger().warn(f"reinitialize service call failed: {e}")
+
+    def _cancel_nav_goal(self):
+        # Nav2 dừng publish /cmd_vel_raw khi goal bị hủy — nhường hẳn topic
+        # cho lệnh xoay phục hồi bên dưới, tránh 2 nguồn ghi chồng lệnh.
+        # goal_info mặc định (goal_id toàn zero) = hủy MỌI goal đang active.
+        try:
+            if self.nav_cancel_client.service_is_ready():
+                self.nav_cancel_client.call_async(CancelGoal.Request())
+        except Exception as e:  # noqa: BLE001 - chỉ log, không để node chết
+            self.get_logger().warn(f"cancel navigate_to_pose goal failed: {e}")
 
     def _continue_recovery(self, score: float):
         if score <= self.ok_threshold:

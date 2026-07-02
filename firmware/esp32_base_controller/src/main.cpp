@@ -22,7 +22,12 @@
 #include <Wire.h>
 #include <math.h>
 
+#if __has_include(<micro_ros_platformio.h>)
 #include <micro_ros_platformio.h>
+#define USE_MICRO_ROS_PLATFORMIO
+#else
+#include <micro_ros_arduino.h>
+#endif
 #include <rcl/rcl.h>
 #include <rclc/rclc.h>
 #include <rclc/executor.h>
@@ -30,9 +35,23 @@
 #include <geometry_msgs/msg/twist.h>
 #include <nav_msgs/msg/odometry.h>
 #include <sensor_msgs/msg/imu.h>
+#include <micro_ros_utilities/string_utilities.h>
 
 // ============================ CONFIG ============================
-// --- Chân L298N (đổi cho khớp đấu nối thật) ---
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+// --- Chân L298N cho ESP32-S3 (Tránh các chân Flash/PSRAM 26-37 của N16R8) ---
+static const int L_EN  = 4;   // ENA — PWM kênh trái
+static const int L_IN1 = 5;   // IN1
+static const int L_IN2 = 6;   // IN2
+static const int R_EN  = 7;   // ENB — PWM kênh phải
+static const int R_IN3 = 15;  // IN3
+static const int R_IN4 = 16;  // IN4
+
+// --- I2C MPU-6050 cho ESP32-S3 ---
+static const int I2C_SDA = 17;
+static const int I2C_SCL = 18;
+#else
+// --- Chân L298N cho ESP32 WROOM chuẩn ---
 static const int L_EN  = 25;  // ENA — PWM kênh trái
 static const int L_IN1 = 26;  // IN1
 static const int L_IN2 = 27;  // IN2
@@ -40,9 +59,11 @@ static const int R_EN  = 33;  // ENB — PWM kênh phải
 static const int R_IN3 = 14;  // IN3
 static const int R_IN4 = 12;  // IN4
 
-// --- I2C MPU-6050 ---
+// --- I2C MPU-6050 cho ESP32 WROOM chuẩn ---
 static const int I2C_SDA = 21;
 static const int I2C_SCL = 22;
+#endif
+
 static const uint8_t MPU_ADDR = 0x68;
 
 // --- Thông số robot (khớp motor_node.py) ---
@@ -57,6 +78,9 @@ static const int PWM_CH_R = 1;
 
 // --- Tần suất publish ---
 static const float ODOM_RATE = 20.0f;    // Hz
+
+// --- Watchdog cmd_vel: mất kết nối agent/Pi → tự dừng motor ---
+static const uint32_t CMD_VEL_TIMEOUT_MS = 500;
 // ===============================================================
 
 // micro-ROS entities
@@ -78,17 +102,12 @@ rcl_timer_t timer;
 // Trạng thái điều khiển + odom
 volatile float g_v = 0.0f;   // vận tốc tuyến tính lệnh (m/s)
 volatile float g_w = 0.0f;   // vận tốc góc lệnh (rad/s)
+volatile uint32_t g_last_cmd_ms = 0;  // mốc thời gian nhận /cmd_vel gần nhất
 float g_x = 0.0f, g_y = 0.0f, g_theta = 0.0f;
 uint32_t g_last_us = 0;
 
-#define RCCHECK(fn) { rcl_ret_t rc = (fn); if (rc != RCL_RET_OK) { errorLoop(); } }
+#define RCCHECK(fn) { rcl_ret_t rc = (fn); if (rc != RCL_RET_OK) { return false; } }
 #define RCSOFT(fn)  { (void)(fn); }
-
-void errorLoop() {
-  // Nhấp nháy LED onboard báo lỗi kết nối agent
-  pinMode(2, OUTPUT);
-  while (true) { digitalWrite(2, !digitalRead(2)); delay(150); }
-}
 
 // ----------------------- Motor / L298N -----------------------
 void setupMotors() {
@@ -165,11 +184,20 @@ void cmdVelCallback(const void* msgin) {
   const geometry_msgs__msg__Twist* m = (const geometry_msgs__msg__Twist*)msgin;
   g_v = m->linear.x;
   g_w = m->angular.z;
+  g_last_cmd_ms = millis();
   applyCmd(g_v, g_w);
 }
 
 void timerCallback(rcl_timer_t* timer, int64_t) {
   if (timer == NULL) return;
+
+  // Watchdog: quá lâu không có /cmd_vel mới (agent/Pi chết, cáp rớt...) → dừng cứng.
+  // Không chờ safety_node vì chuỗi ROS đã đứt, ESP32 phải tự bảo vệ.
+  if (millis() - g_last_cmd_ms > CMD_VEL_TIMEOUT_MS) {
+    g_v = 0.0f;
+    g_w = 0.0f;
+    applyCmd(0.0f, 0.0f);
+  }
 
   uint32_t now_us = micros();
   float dt = (now_us - g_last_us) / 1e6f;
@@ -221,15 +249,10 @@ void setStaticFrames() {
   imu_msg.header.frame_id  = micro_ros_string_utilities_set(imu_msg.header.frame_id, "imu_link");
 }
 
-void setup() {
-  setupMotors();
-  applyCmd(0.0f, 0.0f);
-  setupIMU();
-
-  // micro-ROS qua serial (Serial đã được transport chiếm dụng)
-  set_microros_serial_transports(Serial);
-  delay(2000);
-
+// Khởi tạo toàn bộ entity micro-ROS. Trả về false nếu agent chưa sẵn sàng
+// (chưa chạy micro_ros_agent trên Pi) — gọi lại được nhiều lần, không side-effect
+// nguy hiểm khi thất bại giữa chừng vì các entity sẽ được init lại từ đầu.
+bool initMicroRos() {
   allocator = rcl_get_default_allocator();
   RCCHECK(rclc_support_init(&support, 0, NULL, &allocator));
   RCCHECK(rclc_node_init_default(&node, "esp32_base_controller", "", &support));
@@ -251,13 +274,36 @@ void setup() {
   RCCHECK(rclc_executor_add_subscription(
     &executor, &cmd_vel_sub, &cmd_vel_msg, &cmdVelCallback, ON_NEW_DATA));
   RCCHECK(rclc_executor_add_timer(&executor, &timer));
+  return true;
+}
+
+void setup() {
+  setupMotors();
+  applyCmd(0.0f, 0.0f);
+  setupIMU();
+
+  // micro-ROS qua serial
+#ifdef USE_MICRO_ROS_PLATFORMIO
+  set_microros_serial_transports(Serial);
+#else
+  set_microros_transports();
+#endif
+  delay(2000);
+
+  // Agent (Pi) có thể chưa chạy lúc ESP32 boot — retry thay vì treo cứng,
+  // để không cần reset tay ESP32 mỗi khi khởi động lại thứ tự Pi/agent/ESP32.
+  pinMode(2, OUTPUT);
+  while (!initMicroRos()) {
+    digitalWrite(2, !digitalRead(2));
+    delay(300);
+  }
+  digitalWrite(2, LOW);
 
   setStaticFrames();
   g_last_us = micros();
+  g_last_cmd_ms = millis();
 }
 
 void loop() {
-  // Watchdog an toàn: nếu agent chết, executor spin sẽ không cập nhật →
-  // để chắc chắn dừng motor khi mất kết nối, có thể thêm timeout ở đây.
   rclc_executor_spin_some(&executor, RCL_MS_TO_NS(20));
 }

@@ -234,6 +234,6 @@ Invoke: `file:///C:/Users/nguye/.claude/skills/using-agent-skills/SKILL.md`
 - **odom TF:** Cầm tay (Mức 1) → `static_transform_publisher odom → base_footprint`; trên xe → EKF publish TF (ESP32 `/odom` + `/imu/data`)
 - **Điều khiển motor = ESP32 firmware**, KHÔNG sửa `motor_node.py` (đã deprecate). Xem `firmware/esp32_base_controller/`
 - **Cổng thiết bị:** LiDAR `/dev/ttyUSB0`, ESP32 `/dev/ttyUSB1` (dễ tráo tên — nên đặt udev rule cố định)
-- **Xung đột `/cmd_vel`:** đảm bảo chuỗi Nav2 → `/cmd_vel_raw` → safety_node → `/cmd_vel` → ESP32 (tránh 2 node cùng publish `/cmd_vel`; `nav2.launch.py` hiện remap velocity_smoother thẳng ra `/cmd_vel` — cần chỉnh khi lên xe thật)
+- **Xung đột `/cmd_vel`:** chuỗi Nav2 → `/cmd_vel_raw` → safety_node → `/cmd_vel` → ESP32 đã đúng (`nav2.launch.py` đã remap `velocity_smoother` → `cmd_vel_raw`, không đẩy thẳng `/cmd_vel`). LƯU Ý: `relocalization_node` cũng publish `/cmd_vel_raw` khi AMCL bị lạc (state RECOVERING), không có cơ chế pause/cancel Nav2 goal lúc đó — 2 publisher có thể xen kẽ lệnh không kiểm soát trên cùng topic khi cả hai active cùng lúc. Cần xử lý trước khi test click-to-go thật (Mức 2c).
 - **micro-ROS version:** agent (Pi) ↔ firmware (ESP32) phải cùng distro `jazzy`
 - **Power:** LiDAR + Pi cần nguồn tách biệt — motor DC gây voltage spike reset Pi
