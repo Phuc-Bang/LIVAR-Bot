@@ -286,6 +286,23 @@ async def download_map(name: str):
         headers={"Content-Disposition": f'attachment; filename="{safe}.zip"'},
     )
 
+@app.delete("/api/map")
+async def delete_map(name: str):
+    """Xóa map đã lưu (.yaml/.pgm/.posegraph/.data/.png) khỏi ~/maps."""
+    safe = _safe_map_name(name)
+    if not safe:
+        raise HTTPException(status_code=400, detail="Tên map không hợp lệ")
+    d = _maps_dir()
+    exts = [".yaml", ".pgm", ".png", ".posegraph", ".data"]
+    files = [os.path.join(d, safe + e) for e in exts]
+    files = [f for f in files if os.path.exists(f)]
+    if not files:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy map '{safe}' trong {d}")
+    for f in files:
+        os.remove(f)
+    return {"ok": True, "deleted": [os.path.basename(f) for f in files]}
+
+
 class WifiConnectRequest(BaseModel):
     ssid: str
     password: str

@@ -37,6 +37,7 @@ export default function App() {
 
   const wsRef = useRef(null);
   const apiBaseRef = useRef(''); // http base tương ứng host WebSocket, để tải file map
+  const [apiBase, setApiBase] = useState('');
 
   // Establish WebSocket connection
   useEffect(() => {
@@ -57,7 +58,9 @@ export default function App() {
     }
 
     // HTTP base cùng host với WebSocket (để tải file map qua trình duyệt)
-    apiBaseRef.current = socketUrl.replace(/^ws/, 'http').replace('/api/ws', '');
+    const httpBase = socketUrl.replace(/^ws/, 'http').replace('/api/ws', '');
+    apiBaseRef.current = httpBase;
+    setApiBase(httpBase);
 
     const connectWs = () => {
       console.log('Connecting to WebSocket:', socketUrl);
@@ -279,6 +282,7 @@ export default function App() {
           onSaveMap={sendSaveMap}
           onSetInitPose={sendInitPose}
           onDownloadMap={downloadMap}
+          apiBase={apiBase}
         />
 
         <TelemetryPanel

@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
-import { Map as MapIcon, Plus, Minus, Crosshair, Target, X, Save, Navigation, Download } from 'lucide-react';
+import { Map as MapIcon, Plus, Minus, Crosshair, Target, X, Save, Navigation, Download, FolderOpen, Trash2 } from 'lucide-react';
 
-export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal, onSaveMap, onSetInitPose, onDownloadMap }) {
+export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal, onSaveMap, onSetInitPose, onDownloadMap, apiBase }) {
   const canvasRef = useRef(null);
   const [zoom, setZoom] = useState(60.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -22,6 +22,34 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   // Place mode: null | 'goal' (đặt đích Nav2) | 'pose' (đặt pose ban đầu AMCL).
   // Cùng cơ chế click + kéo để chọn hướng; callback khác nhau lúc thả chuột.
   const [placeMode, setPlaceMode] = useState(null);
+
+  // Panel danh sách map đã lưu trên Pi (~/maps), gọi GET /api/maps
+  const [showMapList, setShowMapList] = useState(false);
+  const [savedMaps, setSavedMaps] = useState([]);
+  const [mapListLoading, setMapListLoading] = useState(false);
+
+  const fetchMapList = useCallback(() => {
+    if (!apiBase) return;
+    setMapListLoading(true);
+    fetch(`${apiBase}/api/maps`)
+      .then((r) => r.json())
+      .then((d) => setSavedMaps(d.maps || []))
+      .catch(() => setSavedMaps([]))
+      .finally(() => setMapListLoading(false));
+  }, [apiBase]);
+
+  useEffect(() => {
+    if (showMapList) fetchMapList();
+  }, [showMapList, fetchMapList]);
+
+  const handleDeleteMap = useCallback((name) => {
+    if (!apiBase) return;
+    if (!window.confirm(`Xóa map "${name}" khỏi Pi? Không thể hoàn tác.`)) return;
+    fetch(`${apiBase}/api/map?name=${encodeURIComponent(name)}`, { method: 'DELETE' })
+      .then((r) => { if (!r.ok) throw new Error(); })
+      .then(fetchMapList)
+      .catch(() => alert(`Xóa map "${name}" thất bại.`));
+  }, [apiBase, fetchMapList]);
   const [draftGoal, setDraftGoal] = useState(null); // {x, y, theta} while dragging
   const goalStartRef = useRef(null); // world {x, y} where the press began
 
@@ -458,6 +486,47 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
           </div>
         )}
 
+        {/* Saved maps panel (~/maps trên Pi) */}
+        {showMapList && (
+          <div className="map-list-panel">
+            <div className="map-list-header">
+              <span>Map đã lưu ({savedMaps.length})</span>
+              <button className="map-btn" title="Đóng" onClick={() => setShowMapList(false)}>
+                <X size={14} strokeWidth={2.5} />
+              </button>
+            </div>
+            {mapListLoading ? (
+              <div className="map-list-empty">Đang tải...</div>
+            ) : savedMaps.length === 0 ? (
+              <div className="map-list-empty">Chưa có map nào trong ~/maps</div>
+            ) : (
+              <ul className="map-list-items">
+                {savedMaps.map((name) => (
+                  <li key={name} className="map-list-item">
+                    <span className="map-list-name">{name}</span>
+                    <div className="map-list-actions">
+                      <button
+                        className="map-btn"
+                        title="Tải về máy (.zip)"
+                        onClick={() => onDownloadMap?.(name)}
+                      >
+                        <Download size={14} strokeWidth={2} />
+                      </button>
+                      <button
+                        className="map-btn map-btn-danger"
+                        title="Xóa map"
+                        onClick={() => handleDeleteMap(name)}
+                      >
+                        <Trash2 size={14} strokeWidth={2} />
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="map-controls">
           <button
             className={`map-btn ${placeMode === 'goal' ? 'active' : ''}`}
@@ -494,6 +563,14 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
             }}
           >
             <Download size={16} strokeWidth={2} />
+          </button>
+          <button
+            className={`map-btn ${showMapList ? 'active' : ''}`}
+            title="Danh sách map đã lưu trên Pi"
+            aria-pressed={showMapList}
+            onClick={() => setShowMapList((v) => !v)}
+          >
+            <FolderOpen size={16} strokeWidth={2} />
           </button>
           <span className="map-controls-divider" />
           <button className="map-btn" title="Phóng to" onClick={() => setZoom((z) => Math.min(300, z * 1.2))}>
