@@ -67,8 +67,10 @@ def generate_launch_description():
             output='screen',
             parameters=[nav2_params, {'use_sim_time': use_sim_time}],
             remappings=[
+                # Chuỗi an toàn: controller → cmd_vel_nav → velocity_smoother → cmd_vel_raw
+                # → safety_node → /cmd_vel → ESP32. KHÔNG đẩy thẳng ra /cmd_vel (bỏ qua safety).
                 ('cmd_vel', 'cmd_vel_nav'),
-                ('cmd_vel_smoothed', 'cmd_vel'),
+                ('cmd_vel_smoothed', 'cmd_vel_raw'),
             ],
         ),
 
