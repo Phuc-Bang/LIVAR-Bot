@@ -442,8 +442,8 @@ async def websocket_endpoint(websocket: WebSocket):
             msg = json.loads(data)
             
             if msg.get("type") == "teleop":
-                linear = msg.get("linear", 0.0)
-                angular = msg.get("angular", 0.0)
+                linear = float(msg.get("linear", 0.0))
+                angular = float(msg.get("angular", 0.0))
                 
                 # Retrieve the active WebNode instance to publish command
                 node = WebNode.get_instance()
@@ -1008,8 +1008,8 @@ class WebNode(Node):
         # Publish ROS message directly if not in mock mode
         if not self.use_mock:
             twist = Twist()
-            twist.linear.x = linear
-            twist.angular.z = angular
+            twist.linear.x = float(linear)
+            twist.angular.z = float(angular)
             self.cmd_vel_pub.publish(twist)
         else:
             with telemetry_lock:
