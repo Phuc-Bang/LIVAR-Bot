@@ -4,7 +4,7 @@
   <name>livar_bot</name>
   <version>0.0.1</version>
   <description>LIVAR-Bot Core Package</description>
-  <maintainer email="user@todo.todo">User maintaining LIVAR-Bot</maintainer>
+  <maintainer email="maintainer@livarbot.dev">LIVAR-Bot Maintainer</maintainer>
   <license>Apache-2.0</license>
 
   <depend>rclpy</depend>

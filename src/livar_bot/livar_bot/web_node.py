@@ -7,6 +7,7 @@ import math
 import zipfile
 import threading
 import asyncio
+import hashlib
 from typing import Set, Dict, Any, List
 
 try:
@@ -538,6 +539,7 @@ class WebNode(Node):
         self.target_linear = 0.0
         self.target_angular = 0.0
         self.is_cleaning = False
+        self._last_map_hash = None  # md5 hex digest; skip broadcast when identical
         
         self.get_logger().info(f"Serving static files from: {WEB_DIST or 'not found'}")
 
@@ -680,7 +682,17 @@ class WebNode(Node):
     # --- Real ROS2 Callbacks ---
     def map_callback(self, msg: OccupancyGrid):
         global latest_map
-        latest_map["map_data"] = list(msg.data)
+        data = list(msg.data)
+
+        # Compute checksum to skip broadcasting when map hasn't actually changed —
+        # slam_toolbox may re-publish with identical data at 1-2Hz.
+        # Values are -1..100; offset by +1 to fit in byte 0..255.
+        data_hash = hashlib.md5(bytes(v + 1 for v in data)).hexdigest()
+        if data_hash == self._last_map_hash:
+            return
+        self._last_map_hash = data_hash
+
+        latest_map["map_data"] = data
         latest_map["map_info"] = {
             "resolution": msg.info.resolution,
             "width": msg.info.width,

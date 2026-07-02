@@ -105,11 +105,16 @@ def generate_launch_description():
     )
 
     # 7. Safety Node (Failsafe monitoring)
+    # Disabled when fusion_decision_node is active (use_ekf=true) to avoid
+    # both nodes publishing conflicting Twist to /cmd_vel.
+    # fusion_decision_node subsumes safety_node: it has its own LiDAR check
+    # plus YOLO-based semantic obstacle avoidance.
     safety_node = Node(
         package='livar_bot',
         executable='safety_node',
         name='safety_node',
-        output='screen'
+        output='screen',
+        condition=UnlessCondition(LaunchConfiguration('use_ekf'))
     )
 
     # 8. SLAM Toolbox Node (Auto mapping & localization)

@@ -1,3 +1,4 @@
+import sys
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import Twist
@@ -61,8 +62,9 @@ class MotorNode(Node):
 
 def main(args=None):
     rclpy.init(args=args)
-    # Default to False when run physically on the Pi
-    node = MotorNode(use_mock_gpio=False)
+    # Auto-detect: mock GPIO on Windows (dev), real GPIO on Pi/Linux
+    use_mock = sys.platform == 'win32'
+    node = MotorNode(use_mock_gpio=use_mock)
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:

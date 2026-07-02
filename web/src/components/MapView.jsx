@@ -6,6 +6,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   const [zoom, setZoom] = useState(60.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [animTime, setAnimTime] = useState(0);
+  const mapOffscreenRef = useRef(null);
 
   useEffect(() => {
     let animId;
@@ -16,6 +17,53 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     animId = requestAnimationFrame(update);
     return () => cancelAnimationFrame(animId);
   }, []);
+
+  // Build cached offscreen canvas when map data changes (1-2Hz from SLAM).
+  // This avoids iterating 160k pixels 60 times per second in the render loop.
+  useEffect(() => {
+    if (!mapData || !mapInfo || mapData.length === 0) {
+      mapOffscreenRef.current = null;
+      return;
+    }
+    const { width: mWidth, height: mHeight } = mapInfo;
+    const offCanvas = document.createElement('canvas');
+    offCanvas.width = mWidth;
+    offCanvas.height = mHeight;
+    const offCtx = offCanvas.getContext('2d');
+    const imgData = offCtx.createImageData(mWidth, mHeight);
+    for (let y = 0; y < mHeight; y++) {
+      for (let x = 0; x < mWidth; x++) {
+        const mapIdx = x + y * mWidth;
+        const val = mapData[mapIdx];
+        const offscreenY = mHeight - 1 - y;
+        const idx = (x + offscreenY * mWidth) * 4;
+        if (val === -1) {
+          imgData.data[idx] = 8;
+          imgData.data[idx + 1] = 10;
+          imgData.data[idx + 2] = 14;
+          imgData.data[idx + 3] = 0;
+        } else if (val === 0) {
+          imgData.data[idx] = 0;
+          imgData.data[idx + 1] = 240;
+          imgData.data[idx + 2] = 255;
+          imgData.data[idx + 3] = 12;
+        } else if (val > 65) {
+          imgData.data[idx] = 0;
+          imgData.data[idx + 1] = 240;
+          imgData.data[idx + 2] = 255;
+          imgData.data[idx + 3] = 255;
+        } else {
+          imgData.data[idx] = 0;
+          imgData.data[idx + 1] = 150;
+          imgData.data[idx + 2] = 255;
+          imgData.data[idx + 3] = 40;
+        }
+      }
+    }
+    offCtx.putImageData(imgData, 0, 0);
+    mapOffscreenRef.current = offCanvas;
+  }, [mapData, mapInfo]);
+
   const [isDrag, setIsDrag] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
@@ -113,66 +161,17 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     ctx.translate(width / 2 + pan.x, height / 2 + pan.y);
     ctx.scale(zoom, -zoom);
 
-    if (mapData && mapInfo && mapData.length > 0) {
+    const offCanvas = mapOffscreenRef.current;
+    if (offCanvas && mapInfo) {
       const { resolution, width: mWidth, height: mHeight, origin_x, origin_y } = mapInfo;
 
-      // Tạo Offscreen Canvas để vẽ bản đồ thô trước
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = mWidth;
-      offCanvas.height = mHeight;
-      const offCtx = offCanvas.getContext('2d');
-      const imgData = offCtx.createImageData(mWidth, mHeight);
-
-      for (let y = 0; y < mHeight; y++) {
-        for (let x = 0; x < mWidth; x++) {
-          const mapIdx = x + y * mWidth;
-          const val = mapData[mapIdx];
-          
-          // Vẽ từ dưới lên trên cho đúng hướng tọa độ ảnh dọc
-          const offscreenY = mHeight - 1 - y;
-          const idx = (x + offscreenY * mWidth) * 4;
-
-          if (val === -1) {
-            // Vùng chưa biết: Trong suốt để hiển thị nền lưới ma trận bên dưới
-            imgData.data[idx] = 8;
-            imgData.data[idx + 1] = 10;
-            imgData.data[idx + 2] = 14;
-            imgData.data[idx + 3] = 0; // Alpha = 0
-          } else if (val === 0) {
-            // Vùng trống: Xanh cyan mờ
-            imgData.data[idx] = 0;
-            imgData.data[idx + 1] = 240;
-            imgData.data[idx + 2] = 255;
-            imgData.data[idx + 3] = 12; // Alpha = 12/255 (~5%)
-          } else if (val > 65) {
-            // Tường vật cản: Xanh cyan rực rỡ
-            imgData.data[idx] = 0;
-            imgData.data[idx + 1] = 240;
-            imgData.data[idx + 2] = 255;
-            imgData.data[idx + 3] = 255;
-          } else {
-            // Vùng costmap trung gian: Xanh dương mờ
-            imgData.data[idx] = 0;
-            imgData.data[idx + 1] = 150;
-            imgData.data[idx + 2] = 255;
-            imgData.data[idx + 3] = 40; // Alpha = 40/255
-          }
-        }
-      }
-      offCtx.putImageData(imgData, 0, 0);
-
       ctx.save();
-      // Bật chế độ làm mịn Bilinear chất lượng cao
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-
-      // Thiết lập hiệu ứng phát sáng Neon phát quang cho các ô tường màu cyan
       ctx.shadowBlur = 15;
       ctx.shadowColor = '#00f0ff';
-
-      // Dịch chuyển về góc trên bên trái của bản đồ trong hệ trục tọa độ Canvas Y-up
       ctx.translate(origin_x, origin_y + mHeight * resolution);
-      ctx.scale(resolution, -resolution); // Đảo trục Y của ảnh để vẽ xuôi dòng
+      ctx.scale(resolution, -resolution);
       ctx.drawImage(offCanvas, 0, 0);
       ctx.restore();
     } else {
@@ -359,7 +358,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     ctx.restore(); // pop main transform
 
     // Screen-space overlays
-    if (!mapData || mapData.length === 0) {
+    if (!mapOffscreenRef.current) {
       ctx.fillStyle = 'rgba(161, 161, 170, 0.55)';
       ctx.font = `${Math.min(14, width * 0.03)}px monospace`;
       ctx.textAlign = 'center';
@@ -378,7 +377,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
         height - 10
       );
     }
-  }, [robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, placeMode, zoom, pan, animTime]);
+  }, [robotPose, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, placeMode, zoom, pan, animTime]);
 
   // --- Pointer handling: pan in normal mode, place goal in goal mode ---
   const handleMouseDown = (e) => {
