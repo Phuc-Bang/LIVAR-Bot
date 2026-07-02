@@ -3,7 +3,7 @@ import {
   MapPin, RotateCw, Cpu, Battery, BatteryCharging, AlertTriangle 
 } from 'lucide-react';
 
-export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency, hasYoloEmergency, cpuTemp, batteryLevel }) {
+export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency, hasYoloEmergency, cpuTemp, batteryLevel, localization }) {
   const formatNum = (num, decimals = 2) => {
     if (num === undefined || num === null) return '0.00';
     return Number(num).toFixed(decimals);
@@ -17,6 +17,16 @@ export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency,
   };
 
   const yawDeg = getYawDegrees(telemetry.robot_pose?.theta);
+
+  // Trạng thái định vị (AMCL / relocalization_node)
+  const locState = localization?.state || 'unknown';
+  const locMeta = {
+    tracking: { label: 'ĐANG BÁM (OK)', color: '#10b981' },
+    recovering: { label: 'ĐANG ĐỊNH VỊ LẠI', color: '#f59e0b' },
+    lost: { label: 'MẤT ĐỊNH VỊ', color: '#ef4444' },
+    failed: { label: 'ĐỊNH VỊ THẤT BẠI', color: '#ef4444' },
+    unknown: { label: 'CHƯA CÓ DỮ LIỆU', color: '#71717a' },
+  }[locState] || { label: locState, color: '#71717a' };
 
   const isDangerClass = (cls) => {
     const dangerClasses = ['cat', 'dog', 'shoes', 'cable', 'shoe', 'socks', 'wire'];
@@ -301,6 +311,22 @@ export default function TelemetryPanel({ telemetry, yoloDetections, isEmergency,
           >
             {hasYoloEmergency ? <AlertTriangle size={14} /> : <Activity size={14} />}
             YOLO: {hasYoloEmergency ? 'DỪNG NÉ' : 'AN TOÀN'}
+          </span>
+        </div>
+      </div>
+
+      {/* Trạng thái định vị (AMCL / relocalization) */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+        <span className="telemetry-label" style={{ fontSize: '11px', color: 'var(--color-text-secondary)' }}>Định vị (Localization)</span>
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '8px',
+          padding: '8px 12px', borderRadius: '8px', border: '1px solid',
+          borderColor: locMeta.color, color: locMeta.color,
+          background: `${locMeta.color}14`, fontSize: '12px', fontWeight: 'bold'
+        }}>
+          <Compass size={14} /> {locMeta.label}
+          <span style={{ marginLeft: 'auto', fontFamily: 'monospace', fontSize: '11px', color: 'var(--color-text-secondary)' }}>
+            score {formatNum(localization?.score, 2)}
           </span>
         </div>
       </div>

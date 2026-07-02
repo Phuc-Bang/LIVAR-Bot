@@ -28,11 +28,15 @@ export default function App() {
   // Clean state
   const [isCleaning, setIsCleaning] = useState(false);
 
+  // Localization status (từ relocalization_node qua /localization_status)
+  const [localization, setLocalization] = useState({ state: 'unknown', score: 0 });
+
   // Mock Pi telemetry
   const [cpuTemp, setCpuTemp] = useState(41);
   const [batteryLevel, setBatteryLevel] = useState(98);
 
   const wsRef = useRef(null);
+  const apiBaseRef = useRef(''); // http base tương ứng host WebSocket, để tải file map
 
   // Establish WebSocket connection
   useEffect(() => {
@@ -51,6 +55,9 @@ export default function App() {
     } else {
       socketUrl = `ws://${window.location.host}/api/ws`;
     }
+
+    // HTTP base cùng host với WebSocket (để tải file map qua trình duyệt)
+    apiBaseRef.current = socketUrl.replace(/^ws/, 'http').replace('/api/ws', '');
 
     const connectWs = () => {
       console.log('Connecting to WebSocket:', socketUrl);
@@ -77,6 +84,7 @@ export default function App() {
             if (msg.battery_level) setBatteryLevel(msg.battery_level);
             if (msg.is_cleaning !== undefined) setIsCleaning(msg.is_cleaning);
             if (msg.tf_tree) setTfTree(msg.tf_tree);
+            if (msg.localization) setLocalization(msg.localization);
           } else if (msg.type === 'map') {
             if (msg.map_data) setMapData(msg.map_data);
             if (msg.map_info) setMapInfo(msg.map_info);
@@ -85,6 +93,16 @@ export default function App() {
           } else if (msg.type === 'nav_status') {
             if (msg.status) setNavStatus(msg.status);
             setNavGoal(msg.goal ?? null);
+          } else if (msg.type === 'save_map_result') {
+            if (msg.ok) {
+              // detail = đường dẫn đầy đủ trên Pi → lấy tên map để mời tải về máy
+              const base = String(msg.detail).split(/[\\/]/).pop();
+              if (window.confirm(`Đã lưu map trên Pi:\n${msg.detail}\n\nTải bản sao (.zip) về máy tính?`)) {
+                downloadMap(base);
+              }
+            } else {
+              alert(`Lưu map thất bại: ${msg.detail}`);
+            }
           }
         } catch (e) {
           console.error('Error parsing WS message:', e);
@@ -138,6 +156,33 @@ export default function App() {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: 'nav_cancel' }));
     }
+  }, []);
+
+  // Lưu map hiện tại (slam_toolbox) → ~/maps/<name>
+  const sendSaveMap = useCallback((name) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'save_map', name }));
+    }
+  }, []);
+
+  // Đặt vị trí ban đầu của robot cho AMCL (2D Pose Estimate)
+  const sendInitPose = useCallback((x, y, theta) => {
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'init_pose', x, y, theta }));
+    }
+  }, []);
+
+  // Tải map đã lưu về máy tính (zip .yaml/.pgm/.posegraph...) qua trình duyệt
+  const downloadMap = useCallback((name) => {
+    const safe = String(name).replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!safe) return;
+    const url = `${apiBaseRef.current}/api/map/download?name=${encodeURIComponent(safe)}`;
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safe}.zip`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   }, []);
 
   // Send autonomous clean command
@@ -231,6 +276,9 @@ export default function App() {
           navStatus={navStatus}
           onSetGoal={sendNavGoal}
           onCancelGoal={cancelNavGoal}
+          onSaveMap={sendSaveMap}
+          onSetInitPose={sendInitPose}
+          onDownloadMap={downloadMap}
         />
 
         <TelemetryPanel
@@ -240,6 +288,7 @@ export default function App() {
           hasYoloEmergency={yoloEmergency}
           cpuTemp={cpuTemp}
           batteryLevel={batteryLevel}
+          localization={localization}
         />
 
         {/* Row 2: Camera (col-6) + Joystick (col-3) + Wifi Config (col-3) */}

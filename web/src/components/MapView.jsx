@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
-import { Map as MapIcon, Plus, Minus, Crosshair, Target, X } from 'lucide-react';
+import { Map as MapIcon, Plus, Minus, Crosshair, Target, X, Save, Navigation, Download } from 'lucide-react';
 
-export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal }) {
+export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal, onSaveMap, onSetInitPose, onDownloadMap }) {
   const canvasRef = useRef(null);
   const [zoom, setZoom] = useState(60.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -19,8 +19,9 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   const [isDrag, setIsDrag] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
-  // Goal-setting mode: click the map to place a goal, drag to aim heading.
-  const [goalMode, setGoalMode] = useState(false);
+  // Place mode: null | 'goal' (đặt đích Nav2) | 'pose' (đặt pose ban đầu AMCL).
+  // Cùng cơ chế click + kéo để chọn hướng; callback khác nhau lúc thả chuột.
+  const [placeMode, setPlaceMode] = useState(null);
   const [draftGoal, setDraftGoal] = useState(null); // {x, y, theta} while dragging
   const goalStartRef = useRef(null); // world {x, y} where the press began
 
@@ -190,9 +191,10 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
     const goal = draftGoal || navGoal;
     if (goal) {
       const drafting = !!draftGoal;
-      // succeeded = emerald, failed = coral, otherwise amber.
+      // pose draft = xanh dương; goal succeeded = emerald, failed = coral, else amber.
       let gc = '245, 158, 11';
-      if (!drafting && navStatus === 'succeeded') gc = '16, 185, 129';
+      if (drafting && placeMode === 'pose') gc = '59, 130, 246';
+      else if (!drafting && navStatus === 'succeeded') gc = '16, 185, 129';
       else if (!drafting && navStatus === 'failed') gc = '239, 68, 68';
 
       ctx.save();
@@ -348,11 +350,11 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
         height - 10
       );
     }
-  }, [robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, zoom, pan, animTime]);
+  }, [robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, draftGoal, placeMode, zoom, pan, animTime]);
 
   // --- Pointer handling: pan in normal mode, place goal in goal mode ---
   const handleMouseDown = (e) => {
-    if (goalMode) {
+    if (placeMode) {
       const rect = canvasRef.current.getBoundingClientRect();
       goalStartRef.current = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
       setDraftGoal({ ...goalStartRef.current, theta: 0 });
@@ -363,7 +365,7 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   };
 
   const handleMouseMove = (e) => {
-    if (goalMode && goalStartRef.current) {
+    if (placeMode && goalStartRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
       const cur = screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
       const theta = Math.atan2(cur.y - goalStartRef.current.y, cur.x - goalStartRef.current.x);
@@ -376,12 +378,16 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
   };
 
   const handleMouseUp = () => {
-    if (goalMode && goalStartRef.current) {
+    if (placeMode && goalStartRef.current) {
       const g = draftGoal || { ...goalStartRef.current, theta: 0 };
-      onSetGoal?.(g.x, g.y, g.theta);
+      if (placeMode === 'pose') {
+        onSetInitPose?.(g.x, g.y, g.theta);
+      } else {
+        onSetGoal?.(g.x, g.y, g.theta);
+      }
       goalStartRef.current = null;
       setDraftGoal(null);
-      setGoalMode(false); // one-shot
+      setPlaceMode(null); // one-shot
       return;
     }
     setIsDrag(false);
@@ -426,14 +432,16 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseUp}
           onWheel={handleWheel}
-          style={{ touchAction: 'none', cursor: goalMode ? 'crosshair' : undefined }}
+          style={{ touchAction: 'none', cursor: placeMode ? 'crosshair' : undefined }}
         />
 
-        {/* Goal mode hint */}
-        {goalMode && (
+        {/* Place mode hint */}
+        {placeMode && (
           <div className="map-hint">
             <Crosshair size={13} strokeWidth={2} aria-hidden="true" />
-            Nhấp để đặt đích · kéo để chọn hướng
+            {placeMode === 'pose'
+              ? 'Nhấp để đặt vị trí robot · kéo để chọn hướng'
+              : 'Nhấp để đặt đích · kéo để chọn hướng'}
           </div>
         )}
 
@@ -452,12 +460,40 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
 
         <div className="map-controls">
           <button
-            className={`map-btn ${goalMode ? 'active' : ''}`}
-            title="Đặt đích đến (click bản đồ)"
-            aria-pressed={goalMode}
-            onClick={() => setGoalMode((v) => !v)}
+            className={`map-btn ${placeMode === 'goal' ? 'active' : ''}`}
+            title="Đặt đích đến (click bản đồ, kéo chọn hướng)"
+            aria-pressed={placeMode === 'goal'}
+            onClick={() => setPlaceMode((m) => (m === 'goal' ? null : 'goal'))}
           >
             <Target size={16} strokeWidth={2} />
+          </button>
+          <button
+            className={`map-btn ${placeMode === 'pose' ? 'active' : ''}`}
+            title="Đặt vị trí ban đầu của robot (2D Pose Estimate cho AMCL)"
+            aria-pressed={placeMode === 'pose'}
+            onClick={() => setPlaceMode((m) => (m === 'pose' ? null : 'pose'))}
+          >
+            <Navigation size={16} strokeWidth={2} />
+          </button>
+          <button
+            className="map-btn"
+            title="Lưu bản đồ lên Pi (.pgm/.yaml + .posegraph)"
+            onClick={() => {
+              const name = window.prompt('Tên map để lưu (~/maps/<tên>):', 'phong1');
+              if (name) onSaveMap?.(name);
+            }}
+          >
+            <Save size={16} strokeWidth={2} />
+          </button>
+          <button
+            className="map-btn"
+            title="Tải map đã lưu về máy tính (.zip)"
+            onClick={() => {
+              const name = window.prompt('Tên map để tải về máy (.zip):', 'phong1');
+              if (name) onDownloadMap?.(name);
+            }}
+          >
+            <Download size={16} strokeWidth={2} />
           </button>
           <span className="map-controls-divider" />
           <button className="map-btn" title="Phóng to" onClick={() => setZoom((z) => Math.min(300, z * 1.2))}>
