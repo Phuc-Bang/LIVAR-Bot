@@ -88,8 +88,13 @@ ros2 launch livar_bot nav2.launch.py
 
 ```bash
 ros2 launch livar_bot navigation.launch.py map:=$HOME/maps/phong1.yaml use_ekf:=true
-# Dashboard → nút "đặt đích" (Target) → click map + kéo chọn hướng → xe điều hướng
 ```
+Dashboard (`http://<pi>:8000`) có 3 nút trên bản đồ:
+- 🧭 **Đặt vị trí ban đầu** (Navigation) → click + kéo để báo AMCL biết xe đang ở đâu (như "2D Pose Estimate" của RViz).
+- 🎯 **Đặt đích** (Target) → click + kéo chọn hướng → xe tự điều hướng tới.
+- 💾 **Lưu Map** (Save) → lưu **trên Pi** `~/maps/<tên>` (`.pgm/.yaml` + `.posegraph` để resume) — dùng ở cả Mức 1/2b.
+- ⬇️ **Tải về máy** (Download) → tải bản sao `.zip` (yaml/pgm/posegraph) về **máy tính** qua trình duyệt (endpoint `/api/map/download`). Map robot vẫn đọc từ Pi.
+Trạng thái định vị (tracking / recovering / lost) hiện ở panel Telemetry.
 
 **Acceptance criteria:**
 - [ ] AMCL định vị đúng xe trên map (global/initial localization khi khởi động).

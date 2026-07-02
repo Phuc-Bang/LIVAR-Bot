@@ -11,8 +11,8 @@
 
 | | |
 |---|---|
-| **Pi IP** | `192.168.1.73` |
-| **SSH** | `ssh ubuntu@192.168.1.73` (SSH key, không cần password) |
+| **Pi IP / Hostname** | `livar-bot.local` (IP động) |
+| **SSH** | `ssh ubuntu@livar-bot.local` (SSH key, không cần password) |
 | **LiDAR** | `/dev/ttyUSB0` (CP210x UART, baudrate 115200) — RPLIDAR A1M8 |
 | **ESP32** | `/dev/ttyUSB1` (hoặc `/dev/ttyACM0`) — micro-ROS base controller qua USB serial |
 | **Động cơ** | **4× TT vàng giảm tốc, KHÔNG encoder** · L298N 2 kênh (trái‖A, phải‖B) → differential drive |
@@ -58,8 +58,8 @@
 
 ```bash
 # Build trên Pi
-ssh ubuntu@192.168.1.73 "cd ~/ros2_ws && colcon build --packages-select livar_bot"
-ssh ubuntu@192.168.1.73 "cd ~/ros2_ws && source install/setup.bash"
+ssh ubuntu@livar-bot.local "cd ~/ros2_ws && colcon build --packages-select livar_bot"
+ssh ubuntu@livar-bot.local "cd ~/ros2_ws && source install/setup.bash"
 
 # Test unit (chạy trên Windows - không cần ROS2)
 cd src/livar_bot
