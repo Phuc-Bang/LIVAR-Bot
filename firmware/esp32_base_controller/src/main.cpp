@@ -14,13 +14,17 @@
  *
  * L298N chỉ có 2 kênh → 4 motor đấu trái(trước+sau)‖ kênh A, phải(trước+sau)‖ kênh B.
  * Điều khiển vi sai (differential drive) như motor_node.py / motor_odom_node.py.
- *
- * ⚠️ Chỉnh CHÂN GPIO + thông số robot ở khối CONFIG bên dưới cho khớp đấu nối thật.
  */
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <math.h>
+#include <esp_task_wdt.h>
+
+#include "config.h"
+#include "motor.h"
+#include "imu.h"
+#include "odom.h"
 
 #if __has_include(<micro_ros_platformio.h>)
 #include <micro_ros_platformio.h>
@@ -36,52 +40,6 @@
 #include <nav_msgs/msg/odometry.h>
 #include <sensor_msgs/msg/imu.h>
 #include <micro_ros_utilities/string_utilities.h>
-
-// ============================ CONFIG ============================
-#if defined(CONFIG_IDF_TARGET_ESP32S3)
-// --- Chân L298N cho ESP32-S3 (Tránh các chân Flash/PSRAM 26-37 của N16R8) ---
-static const int L_EN  = 4;   // ENA — PWM kênh trái
-static const int L_IN1 = 5;   // IN1
-static const int L_IN2 = 6;   // IN2
-static const int R_EN  = 7;   // ENB — PWM kênh phải
-static const int R_IN3 = 15;  // IN3
-static const int R_IN4 = 16;  // IN4
-
-// --- I2C MPU-6050 cho ESP32-S3 ---
-static const int I2C_SDA = 17;
-static const int I2C_SCL = 18;
-#else
-// --- Chân L298N cho ESP32 WROOM chuẩn ---
-static const int L_EN  = 25;  // ENA — PWM kênh trái
-static const int L_IN1 = 26;  // IN1
-static const int L_IN2 = 27;  // IN2
-static const int R_EN  = 33;  // ENB — PWM kênh phải
-static const int R_IN3 = 14;  // IN3
-static const int R_IN4 = 12;  // IN4
-
-// --- I2C MPU-6050 cho ESP32 WROOM chuẩn ---
-static const int I2C_SDA = 21;
-static const int I2C_SCL = 22;
-#endif
-
-static const uint8_t MPU_ADDR = 0x68;
-
-// --- Thông số robot (khớp motor_node.py) ---
-static const float WHEEL_BASE = 0.14f;   // m — khoảng cách 2 bánh
-static const float MAX_SPEED  = 0.30f;   // m/s — vận tốc ứng với PWM 100%
-
-// --- PWM (LEDC) ---
-static const int PWM_FREQ = 20000;       // 20 kHz (ngoài dải nghe được)
-static const int PWM_RES  = 8;           // 8-bit → 0..255
-static const int PWM_CH_L = 0;
-static const int PWM_CH_R = 1;
-
-// --- Tần suất publish ---
-static const float ODOM_RATE = 20.0f;    // Hz
-
-// --- Watchdog cmd_vel: mất kết nối agent/Pi → tự dừng motor ---
-static const uint32_t CMD_VEL_TIMEOUT_MS = 500;
-// ===============================================================
 
 // micro-ROS entities
 rclc_support_t support;
@@ -109,125 +67,62 @@ uint32_t g_last_us = 0;
 #define RCCHECK(fn) { rcl_ret_t rc = (fn); if (rc != RCL_RET_OK) { return false; } }
 #define RCSOFT(fn)  { (void)(fn); }
 
-// ----------------------- Motor / L298N -----------------------
-void setupMotors() {
-  pinMode(L_IN1, OUTPUT); pinMode(L_IN2, OUTPUT);
-  pinMode(R_IN3, OUTPUT); pinMode(R_IN4, OUTPUT);
-  ledcSetup(PWM_CH_L, PWM_FREQ, PWM_RES); ledcAttachPin(L_EN, PWM_CH_L);
-  ledcSetup(PWM_CH_R, PWM_FREQ, PWM_RES); ledcAttachPin(R_EN, PWM_CH_R);
-}
-
-// speed ∈ [-1, 1]
-void writeMotor(int in_a, int in_b, int pwm_ch, float speed) {
-  bool fwd = speed >= 0.0f;
-  digitalWrite(in_a, fwd ? HIGH : LOW);
-  digitalWrite(in_b, fwd ? LOW  : HIGH);
-  int duty = (int)(fabsf(speed) * 255.0f);
-  if (duty > 255) duty = 255;
-  ledcWrite(pwm_ch, duty);
-}
-
-void applyCmd(float v, float w) {
-  // Differential drive (khớp motor_node.py)
-  float v_left  = v - (w * WHEEL_BASE / 2.0f);
-  float v_right = v + (w * WHEEL_BASE / 2.0f);
-  float pwm_left  = v_left  / MAX_SPEED;   // -1..1
-  float pwm_right = v_right / MAX_SPEED;
-  pwm_left  = constrain(pwm_left,  -1.0f, 1.0f);
-  pwm_right = constrain(pwm_right, -1.0f, 1.0f);
-  writeMotor(L_IN1, L_IN2, PWM_CH_L, pwm_left);
-  writeMotor(R_IN3, R_IN4, PWM_CH_R, pwm_right);
-}
-
-// ----------------------- MPU-6050 -----------------------
-void mpuWrite(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(reg); Wire.write(val);
-  Wire.endTransmission();
-}
-
-void setupIMU() {
-  Wire.begin(I2C_SDA, I2C_SCL);
-  mpuWrite(0x6B, 0x00);  // PWR_MGMT_1: wake up
-  mpuWrite(0x1B, 0x00);  // GYRO_CONFIG: ±250 °/s
-  mpuWrite(0x1C, 0x00);  // ACCEL_CONFIG: ±2g
-}
-
-// Đọc accel (m/s²) + gyro (rad/s)
-void readIMU(float& ax, float& ay, float& az, float& gx, float& gy, float& gz) {
-  Wire.beginTransmission(MPU_ADDR);
-  Wire.write(0x3B);
-  Wire.endTransmission(false);
-  Wire.requestFrom((int)MPU_ADDR, 14, (int)true);
-  int16_t raw_ax = (Wire.read() << 8) | Wire.read();
-  int16_t raw_ay = (Wire.read() << 8) | Wire.read();
-  int16_t raw_az = (Wire.read() << 8) | Wire.read();
-  Wire.read(); Wire.read();  // bỏ qua temperature
-  int16_t raw_gx = (Wire.read() << 8) | Wire.read();
-  int16_t raw_gy = (Wire.read() << 8) | Wire.read();
-  int16_t raw_gz = (Wire.read() << 8) | Wire.read();
-
-  const float A = 9.80665f / 16384.0f;         // ±2g → m/s²
-  const float G = (M_PI / 180.0f) / 131.0f;    // ±250°/s → rad/s
-  ax = raw_ax * A; ay = raw_ay * A; az = raw_az * A;
-  gx = raw_gx * G; gy = raw_gy * G; gz = raw_gz * G;
-}
-
-// ----------------------- Odometry -----------------------
-void setQuatFromYaw(float yaw, double& qz, double& qw) {
-  qz = sin(yaw * 0.5);
-  qw = cos(yaw * 0.5);
-}
-
 // ----------------------- Callbacks -----------------------
+// Hàm callback kích hoạt mỗi khi nhận lệnh vận tốc mới từ topic /cmd_vel (Pi)
 void cmdVelCallback(const void* msgin) {
   const geometry_msgs__msg__Twist* m = (const geometry_msgs__msg__Twist*)msgin;
   g_v = m->linear.x;
   g_w = m->angular.z;
-  g_last_cmd_ms = millis();
-  applyCmd(g_v, g_w);
+  g_last_cmd_ms = millis(); // Cập nhật mốc thời gian nhận lệnh cuối cùng
+  applyCmd(g_v, g_w);       // Áp dụng tính toán tốc độ lên động cơ ngay lập tức
+
+  // Log nhận dữ liệu tốc độ ra cổng UART (COM8 PC)
+  Serial0.printf("[ROS2] Recv /cmd_vel: v=%.3f, w=%.3f\n", g_v, g_w);
 }
 
+// Timer Callback chạy định kỳ (20Hz) để cập nhật Odometry và publish các topic
 void timerCallback(rcl_timer_t* timer, int64_t) {
   if (timer == NULL) return;
 
-  // Watchdog: quá lâu không có /cmd_vel mới (agent/Pi chết, cáp rớt...) → dừng cứng.
-  // Không chờ safety_node vì chuỗi ROS đã đứt, ESP32 phải tự bảo vệ.
+  // Watchdog: quá lâu không có /cmd_vel mới (agent/Pi chết, cáp rớt...) -> dừng cứng động cơ.
+  // Không chờ safety_node bên Pi vì nếu kết nối ROS đã đứt, ESP32 phải tự động bảo vệ.
   if (millis() - g_last_cmd_ms > CMD_VEL_TIMEOUT_MS) {
     g_v = 0.0f;
     g_w = 0.0f;
     applyCmd(0.0f, 0.0f);
+    Serial0.println("[WARN] Watchdog triggered! cmd_vel timeout. Stopping motors.");
   }
 
   uint32_t now_us = micros();
   float dt = (now_us - g_last_us) / 1e6f;
   g_last_us = now_us;
-  if (dt <= 0.0f || dt > 0.5f) return;  // bỏ qua bước bất thường
+  if (dt <= 0.0f || dt > 0.5f) return;  // Bỏ qua nếu bước thời gian quá lớn bất thường
 
-  // 1. Tích phân odom từ vận tốc lệnh (không encoder → covariance cao)
+  // 1. Tích phân động học vi sai odom từ vận tốc lệnh (vì robot không có encoder vật lý)
   float v = g_v, w = g_w;
   g_x += v * cos(g_theta) * dt;
   g_y += v * sin(g_theta) * dt;
   g_theta += w * dt;
 
-  int64_t stamp_ns = rmw_uros_epoch_nanos();
+  int64_t stamp_ns = rmw_uros_epoch_nanos(); // Lấy mốc thời gian từ ROS2 Epoch
 
-  // 2. Publish /odom
+  // 2. Điền thông tin và Publish topic /odom
   odom_msg.header.stamp.sec = (int32_t)(stamp_ns / 1000000000LL);
   odom_msg.header.stamp.nanosec = (uint32_t)(stamp_ns % 1000000000LL);
   odom_msg.pose.pose.position.x = g_x;
   odom_msg.pose.pose.position.y = g_y;
-  double qz, qw; setQuatFromYaw(g_theta, qz, qw);
+  double qz, qw; setQuatFromYaw(g_theta, qz, qw); // Quy đổi góc Yaw sang Quaternion
   odom_msg.pose.pose.orientation.z = qz;
   odom_msg.pose.pose.orientation.w = qw;
   odom_msg.twist.twist.linear.x = v;
   odom_msg.twist.twist.angular.z = w;
-  // Covariance cao (EKF sẽ tin IMU + LiDAR hơn) — khớp motor_odom_node.py
+  
+  // Set độ nhiễu (covariance) cao để EKF (robot_localization) ưu tiên tin IMU và Lidar hơn
   odom_msg.pose.covariance[0]  = 0.5; odom_msg.pose.covariance[7]  = 0.5; odom_msg.pose.covariance[35] = 0.5;
   odom_msg.twist.covariance[0] = 0.5; odom_msg.twist.covariance[7] = 0.5; odom_msg.twist.covariance[35] = 0.5;
   RCSOFT(rcl_publish(&odom_pub, &odom_msg, NULL));
 
-  // 3. Publish /imu/data
+  // 3. Đọc dữ liệu cảm biến và Publish topic /imu/data
   float ax, ay, az, gx, gy, gz;
   readIMU(ax, ay, az, gx, gy, gz);
   imu_msg.header.stamp = odom_msg.header.stamp;
@@ -237,21 +132,19 @@ void timerCallback(rcl_timer_t* timer, int64_t) {
   imu_msg.angular_velocity.x = gx;
   imu_msg.angular_velocity.y = gy;
   imu_msg.angular_velocity.z = gz;
-  imu_msg.orientation_covariance[0] = -1.0;  // báo "không cung cấp orientation"
+  imu_msg.orientation_covariance[0] = -1.0;  // Báo cho EKF biết "chưa tích phân hướng (orientation)"
   RCSOFT(rcl_publish(&imu_pub, &imu_msg, NULL));
 }
 
 // ----------------------- Setup / Loop -----------------------
 void setStaticFrames() {
-  // frame_id: odom, child_frame_id: base_footprint (khớp ekf.yaml / URDF)
+  // Gắn frame ID tương thích với file cấu hình SLAM/Nav2 và EKF trên Pi
   odom_msg.header.frame_id = micro_ros_string_utilities_set(odom_msg.header.frame_id, "odom");
   odom_msg.child_frame_id  = micro_ros_string_utilities_set(odom_msg.child_frame_id, "base_footprint");
   imu_msg.header.frame_id  = micro_ros_string_utilities_set(imu_msg.header.frame_id, "imu_link");
 }
 
-// Khởi tạo toàn bộ entity micro-ROS. Trả về false nếu agent chưa sẵn sàng
-// (chưa chạy micro_ros_agent trên Pi) — gọi lại được nhiều lần, không side-effect
-// nguy hiểm khi thất bại giữa chừng vì các entity sẽ được init lại từ đầu.
+// Khởi tạo các thực thể của micro-ROS node, publisher, subscriber, timer, executor
 bool initMicroRos() {
   allocator = rcl_get_default_allocator();
   RCCHECK(rclc_support_init(&support, 0, NULL, &allocator));
@@ -278,11 +171,23 @@ bool initMicroRos() {
 }
 
 void setup() {
+  // Khởi tạo Serial0 phục vụ debug log độc lập lên PC (COM8) ở tốc độ 115200 baud
+  Serial0.begin(115200);
+  delay(1000);
+  Serial0.println("====================================================");
+  Serial0.println("KHOI DONG HE THONG BASE CONTROLLER ESP32-S3...");
+  Serial0.println("====================================================");
+
+  // Khởi tạo ngoại vi động cơ và IMU
+  Serial0.println("[INIT] Dang thiet lap chan dong co...");
   setupMotors();
-  applyCmd(0.0f, 0.0f);
+  applyCmd(0.0f, 0.0f); // Dừng động cơ ở trạng thái ban đầu
+  
+  Serial0.println("[INIT] Dang cau hinh cam bien IMU...");
   setupIMU();
 
-  // micro-ROS qua serial
+  // Khởi tạo micro-ROS giao tiếp qua cổng Native USB (Serial)
+  Serial0.println("[INIT] Dang cau hinh cong truyen thong micro-ROS...");
 #ifdef USE_MICRO_ROS_PLATFORMIO
   set_microros_serial_transports(Serial);
 #else
@@ -290,14 +195,25 @@ void setup() {
 #endif
   delay(2000);
 
-  // Agent (Pi) có thể chưa chạy lúc ESP32 boot — retry thay vì treo cứng,
-  // để không cần reset tay ESP32 mỗi khi khởi động lại thứ tự Pi/agent/ESP32.
+  // Vòng lặp chờ bắt tay (handshake) với micro-ROS Agent trên Pi
+  // Nhấp nháy LED tích hợp trên chân 2 (nếu có) để báo hiệu đang chờ kết nối
+  Serial0.println("[ROS2] Dang cho micro-ROS Agent tren Raspberry Pi ket noi...");
   pinMode(2, OUTPUT);
   while (!initMicroRos()) {
     digitalWrite(2, !digitalRead(2));
     delay(300);
+    esp_task_wdt_reset();
   }
   digitalWrite(2, LOW);
+  Serial0.println("[ROS2] micro-ROS Agent da ket noi!");
+
+  // Đồng bộ hóa thời gian hệ thống với micro-ROS Agent (Pi) để khớp mốc thời gian (timestamp)
+  Serial0.println("[ROS2] Dang dong bo thoi gian voi Agent...");
+  if (rmw_uros_sync_session(1000) == RMW_RET_OK) {
+    Serial0.println("[ROS2] Dong bo thoi gian thanh cong!");
+  } else {
+    Serial0.println("[WARN] Dong bo thoi gian that bai! Su dung uptime lam moc thoi gian.");
+  }
 
   setStaticFrames();
   g_last_us = micros();
@@ -305,5 +221,6 @@ void setup() {
 }
 
 void loop() {
+  // Thực thi quay executor để xử lý timer publish và các subscription callback
   rclc_executor_spin_some(&executor, RCL_MS_TO_NS(20));
 }

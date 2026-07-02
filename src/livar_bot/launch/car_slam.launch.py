@@ -11,16 +11,38 @@ xem navigation/ nav2.launch.py). Mặc định explore:=false để lái tay (te
 
 Chạy:
     ros2 launch livar_bot car_slam.launch.py
-    # micro-ROS agent nối ESP32 qua USB serial: đổi esp32_dev nếu cổng khác
+    #    - micro-ROS agent nối ESP32 qua USB serial: đổi esp32_dev nếu cổng khác
 """
 import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument
+from launch.actions import IncludeLaunchDescription, DeclareLaunchArgument, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+
+
+def reset_esp32_serial(context, *args, **kwargs):
+    esp32_dev_val = LaunchConfiguration('esp32_dev').perform(context)
+    if os.path.exists(esp32_dev_val):
+        import time
+        try:
+            import serial
+            ser = serial.Serial(esp32_dev_val, 115200, timeout=1)
+            ser.dtr = False
+            ser.rts = True
+            time.sleep(0.1)
+            ser.dtr = True
+            ser.rts = False
+            time.sleep(0.1)
+            ser.dtr = False
+            ser.rts = False
+            ser.close()
+            print(f"[Launch] Successfully hardware-reset ESP32 on {esp32_dev_val}")
+            time.sleep(0.5)
+        except Exception as e:
+            print(f"[Launch] Failed to reset ESP32 on {esp32_dev_val}: {e}")
 
 
 def generate_launch_description():
@@ -123,25 +145,12 @@ def generate_launch_description():
         }]
     )
 
-    # 8. (Tùy chọn) Autonomous frontier exploration — m-explore-ros2 (kaiaai fork).
-    #    Cần Nav2 chạy song song (navigate_to_pose action server).
-    explore_node = Node(
-        package='explore_lite',
-        executable='explore',
-        name='explore_node',
+    # 8. (Tùy chọn) Custom Autonomous frontier exploration node từ livar_bot package
+    explorer_node = Node(
+        package='livar_bot',
+        executable='explorer_node',
+        name='explorer_node',
         output='screen',
-        parameters=[{
-            'robot_base_frame': 'base_footprint',
-            'costmap_topic': 'global_costmap/costmap',
-            'costmap_updates_topic': 'global_costmap/costmap_updates',
-            'visualize': True,
-            'planner_frequency': 0.33,
-            'progress_timeout': 30.0,
-            'potential_scale': 3.0,
-            'gain_scale': 1.0,
-            'transform_tolerance': 0.3,
-            'min_frontier_size': 0.3,
-        }],
         condition=IfCondition(LaunchConfiguration('explore')),
     )
 
@@ -150,6 +159,7 @@ def generate_launch_description():
         use_mock_ros_arg,
         esp32_dev_arg,
         explore_arg,
+        OpaqueFunction(function=reset_esp32_serial),
         robot_state_publisher,
         micro_ros_agent,
         ekf_node,
@@ -157,5 +167,5 @@ def generate_launch_description():
         safety_node,
         slam_toolbox,
         web_node,
-        explore_node,
+        explorer_node,
     ])

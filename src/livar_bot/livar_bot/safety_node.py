@@ -8,7 +8,7 @@ class SafetyNode(Node):
     def __init__(self):
         super().__init__('safety_node')
         
-        self.declare_parameter('safety_distance', 0.30)  # mét
+        self.declare_parameter('safety_distance', 0.18)  # mét
 
         self.safety_distance = self.get_parameter('safety_distance').value
         self.safety_stop = False

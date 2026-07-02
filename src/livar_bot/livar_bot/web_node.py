@@ -177,8 +177,20 @@ async def captive_portal_middleware(request: Request, call_next):
     host = request.headers.get("host", "")
     path = request.url.path
     
-    # Check if the request is destined for standard local APIs, WebSocket, or local loopback
-    is_local = any(h in host for h in ["192.168.4.1", "localhost", "127.0.0.1", "livar-bot.local"])
+    # Helper to check if host is a local name or any raw IP address (IPv4)
+    h_clean = host.split(':')[0]
+    is_ip = False
+    parts = h_clean.split('.')
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        is_ip = True
+        
+    is_local = (
+        is_ip or 
+        h_clean == "localhost" or 
+        h_clean == "127.0.0.1" or 
+        h_clean.endswith(".local") or 
+        h_clean.endswith(".lan")
+    )
     
     if not is_local:
         # Redirect all external domains (like captive.apple.com, connectivitycheck.gstatic.com) to our index page
@@ -532,14 +544,27 @@ class WebNode(Node):
         self.declare_parameter('port', 8000)
         self.declare_parameter('use_mock_ros', True)
         
-        self.port = self.get_parameter('port').value
-        self.use_mock = self.get_parameter('use_mock_ros').value
+        try:
+            self.port = int(self.get_parameter('port').value)
+        except Exception:
+            self.port = 8000
+            
+        use_mock_val = self.get_parameter('use_mock_ros').value
+        if isinstance(use_mock_val, str):
+            self.use_mock = (use_mock_val.lower() == 'true')
+        else:
+            self.use_mock = bool(use_mock_val)
         
         # Target velocity variables
         self.target_linear = 0.0
         self.target_angular = 0.0
         self.is_cleaning = False
         self._last_map_hash = None  # md5 hex digest; skip broadcast when identical
+        
+        # Command queue for thread-safe execution of ROS2 calls from WebSocket thread
+        import queue
+        self.cmd_queue = queue.Queue()
+        self.create_timer(0.02, self.process_cmd_queue)
         
         self.get_logger().info(f"Serving static files from: {WEB_DIST or 'not found'}")
 
@@ -602,6 +627,14 @@ class WebNode(Node):
             daemon=True
         )
         self.server_thread.start()
+
+    def process_cmd_queue(self):
+        while not self.cmd_queue.empty():
+            try:
+                task = self.cmd_queue.get_nowait()
+                task()
+            except Exception as e:
+                self.get_logger().error(f"Error executing queued command: {e}")
 
     def run_uvicorn(self, port: int):
         self.get_logger().info(f"Starting FastAPI Web Server on port {port}...")
@@ -687,7 +720,12 @@ class WebNode(Node):
         # Compute checksum to skip broadcasting when map hasn't actually changed —
         # slam_toolbox may re-publish with identical data at 1-2Hz.
         # Values are -1..100; offset by +1 to fit in byte 0..255.
-        data_hash = hashlib.md5(bytes(v + 1 for v in data)).hexdigest()
+        try:
+            safe_bytes = bytes((np.array(data, dtype=np.int8) + 1).astype(np.uint8))
+            data_hash = hashlib.md5(safe_bytes).hexdigest()
+        except Exception as e:
+            self.get_logger().error(f"Error hashing map data: {e}")
+            return
         if data_hash == self._last_map_hash:
             return
         self._last_map_hash = data_hash
@@ -767,7 +805,7 @@ class WebNode(Node):
                 points.append({"x": px, "y": py})
                 
                 # Safety checks
-                if abs(curr_angle) < math.pi / 2 and r < 0.3:
+                if abs(curr_angle) < math.pi / 2 and r < 0.18:
                     lidar_stop = True
             
         with telemetry_lock:
@@ -803,6 +841,24 @@ class WebNode(Node):
         })
 
     def handle_nav_goal(self, x: float, y: float, theta: float):
+        self.cmd_queue.put(lambda: self._handle_nav_goal_sync(x, y, theta))
+
+    def handle_nav_cancel(self):
+        self.cmd_queue.put(lambda: self._handle_nav_cancel_sync())
+
+    def handle_save_map(self, name: str):
+        self.cmd_queue.put(lambda: self._handle_save_map_sync(name))
+
+    def handle_set_initial_pose(self, x: float, y: float, theta: float):
+        self.cmd_queue.put(lambda: self._handle_set_initial_pose_sync(x, y, theta))
+
+    def handle_web_teleop(self, linear: float, angular: float):
+        self.cmd_queue.put(lambda: self._handle_web_teleop_sync(linear, angular))
+
+    def handle_web_clean(self, action: str):
+        self.cmd_queue.put(lambda: self._handle_web_clean_sync(action))
+
+    def _handle_nav_goal_sync(self, x: float, y: float, theta: float):
         global latest_nav_goal, latest_nav_status
         latest_nav_goal = {"x": x, "y": y, "theta": theta}
 
@@ -861,7 +917,7 @@ class WebNode(Node):
         self._nav_goal_handle = None
         self._broadcast_nav_status()
 
-    def handle_nav_cancel(self):
+    def _handle_nav_cancel_sync(self):
         global latest_nav_status, latest_nav_goal
         if not self.use_mock and self._nav_goal_handle is not None:
             self._nav_goal_handle.cancel_goal_async()
@@ -888,7 +944,7 @@ class WebNode(Node):
     def _broadcast_save_result(self, ok: bool, detail: str):
         self.broadcast_message_async({"type": "save_map_result", "ok": ok, "detail": detail})
 
-    def handle_save_map(self, name: str):
+    def _handle_save_map_sync(self, name: str):
         # Chuẩn hóa tên an toàn → ~/maps/<name> (.pgm/.yaml + .posegraph)
         safe = "".join(c for c in name if c.isalnum() or c in ("_", "-")) or "map"
         maps_dir = os.path.join(os.path.expanduser("~"), "maps")
@@ -926,7 +982,7 @@ class WebNode(Node):
             self._broadcast_save_result(False, str(e))
 
     # --- Đặt pose ban đầu cho AMCL (2D Pose Estimate) ---
-    def handle_set_initial_pose(self, x: float, y: float, theta: float):
+    def _handle_set_initial_pose_sync(self, x: float, y: float, theta: float):
         if self.use_mock or not ROS_AVAILABLE:
             self.get_logger().info(f"[mock] init_pose ({x:.2f}, {y:.2f}, {theta:.2f})")
             return
@@ -945,7 +1001,7 @@ class WebNode(Node):
         self.get_logger().info(f"Published /initialpose ({x:.2f}, {y:.2f}, {theta:.2f})")
 
     # --- Client Command Handlers ---
-    def handle_web_teleop(self, linear: float, angular: float):
+    def _handle_web_teleop_sync(self, linear: float, angular: float):
         self.target_linear = linear
         self.target_angular = angular
         
@@ -960,7 +1016,7 @@ class WebNode(Node):
                 latest_telemetry["velocity"]["linear"] = linear
                 latest_telemetry["velocity"]["angular"] = angular
 
-    def handle_web_clean(self, action: str):
+    def _handle_web_clean_sync(self, action: str):
         self.is_cleaning = (action == "start")
         self.get_logger().info(f"Manual override clean mode: {action}")
         

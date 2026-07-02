@@ -1,0 +1,12 @@
+[Unit]
+Description=LIVAR-Bot Wi-Fi Autohotspot Service
+After=network.target network-pre.target systemd-networkd.service
+Before=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/autohotspot.py
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
