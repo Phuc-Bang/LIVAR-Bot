@@ -90,6 +90,7 @@ except ImportError:
     class ActionClient:
         def __init__(self, *args, **kwargs): pass
         def wait_for_server(self, *args, **kwargs): return False
+        def server_is_ready(self, *args, **kwargs): return False
         def send_goal_async(self, *args, **kwargs): return None
 
 # slam_toolbox save/serialize services — imported riêng để nếu chưa cài
@@ -125,7 +126,10 @@ latest_telemetry: Dict[str, Any] = {
     "is_cleaning": False,
     "tf_tree": {},
     # Trạng thái định vị từ relocalization_node (/localization_status "state:score")
-    "localization": {"state": "unknown", "score": 0.0}
+    "localization": {"state": "unknown", "score": 0.0},
+    # Nav2 action server (navigate_to_pose) có sẵn sàng không — dashboard dùng để
+    # disable nút click-to-go ở Mức 1 (chỉ SLAM, chưa launch Nav2).
+    "nav2_ready": False
 }
 
 latest_map: Dict[str, Any] = {
@@ -572,11 +576,15 @@ class WebNode(Node):
             # TF Listener
             self.tf_buffer = Buffer()
             self.tf_listener = TransformListener(self.tf_buffer, self)
+            self.last_tf_error = ""
+            self.last_diag_errors = {}
             # Timer to check TF diagnostics (1Hz)
             self.create_timer(1.0, self.update_tf_diagnostics)
             # Timer to update robot pose from TF (10Hz)
             self.create_timer(0.1, self.update_robot_pose_from_tf)
-            
+            # Timer to check Nav2 action server availability (1Hz) — không blocking
+            self.create_timer(1.0, self.update_nav2_ready)
+
             self.get_logger().info("WebNode initialized in REAL ROS2 mode.")
         else:
             self.get_logger().info("WebNode initialized in MOCK ROS2 simulation mode.")
@@ -621,8 +629,15 @@ class WebNode(Node):
                 y = trans.transform.translation.y
                 z = trans.transform.translation.z
                 tf_status[key] = f"Active (xyz: {x:.2f}, {y:.2f}, {z:.2f})"
-            except Exception:
+                if key in self.last_diag_errors:
+                    self.get_logger().info(f"TF Connection [{parent} -> {child}] is now ACTIVE.")
+                    self.last_diag_errors.pop(key)
+            except Exception as e:
+                err_msg = str(e)
                 tf_status[key] = "Offline"
+                if self.last_diag_errors.get(key) != err_msg:
+                    self.get_logger().warn(f"TF Connection [{parent} -> {child}] is OFFLINE: {err_msg}")
+                    self.last_diag_errors[key] = err_msg
                 
         with telemetry_lock:
             latest_telemetry["tf_tree"] = tf_status
@@ -653,8 +668,14 @@ class WebNode(Node):
                 latest_telemetry["robot_pose"]["x"] = x
                 latest_telemetry["robot_pose"]["y"] = y
                 latest_telemetry["robot_pose"]["theta"] = yaw
-        except Exception:
-            pass
+            if self.last_tf_error:
+                self.get_logger().info(f"Successfully tracking robot pose on frame: {target_frame}")
+                self.last_tf_error = ""
+        except Exception as e:
+            err_msg = str(e)
+            if self.last_tf_error != err_msg:
+                self.get_logger().error(f"Cannot update robot pose from TF: {err_msg}")
+                self.last_tf_error = err_msg
 
     # --- Real ROS2 Callbacks ---
     def map_callback(self, msg: OccupancyGrid):
@@ -756,6 +777,12 @@ class WebNode(Node):
         })
 
     # --- Navigation goal (Nav2 action client) ---
+    def update_nav2_ready(self):
+        # wait_for_server(timeout_sec=0) chỉ kiểm tra discovery hiện có, không block.
+        ready = self.nav_action_client.server_is_ready()
+        with telemetry_lock:
+            latest_telemetry["nav2_ready"] = ready
+
     def _broadcast_nav_status(self):
         self.broadcast_message_async({
             "type": "nav_status",

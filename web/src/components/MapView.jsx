@@ -1,7 +1,7 @@
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { Map as MapIcon, Plus, Minus, Crosshair, Target, X, Save, Navigation, Download, FolderOpen, Trash2 } from 'lucide-react';
 
-export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal, onSaveMap, onSetInitPose, onDownloadMap, apiBase }) {
+export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPath, navGoal, navStatus, onSetGoal, onCancelGoal, onSaveMap, onSetInitPose, onDownloadMap, apiBase, nav2Ready }) {
   const canvasRef = useRef(null);
   const [zoom, setZoom] = useState(60.0);
   const [pan, setPan] = useState({ x: 0, y: 0 });
@@ -530,8 +530,11 @@ export default function MapView({ robotPose, mapData, mapInfo, lidarScan, navPat
         <div className="map-controls">
           <button
             className={`map-btn ${placeMode === 'goal' ? 'active' : ''}`}
-            title="Đặt đích đến (click bản đồ, kéo chọn hướng)"
+            title={nav2Ready
+              ? 'Đặt đích đến (click bản đồ, kéo chọn hướng)'
+              : 'Chưa sẵn sàng: Nav2 chưa chạy (mới ở Mức 1 — dựng map)'}
             aria-pressed={placeMode === 'goal'}
+            disabled={!nav2Ready}
             onClick={() => setPlaceMode((m) => (m === 'goal' ? null : 'goal'))}
           >
             <Target size={16} strokeWidth={2} />

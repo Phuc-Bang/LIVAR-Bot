@@ -31,6 +31,9 @@ export default function App() {
   // Localization status (từ relocalization_node qua /localization_status)
   const [localization, setLocalization] = useState({ state: 'unknown', score: 0 });
 
+  // Nav2 action server (navigate_to_pose) sẵn sàng chưa — false ở Mức 1 (chỉ SLAM)
+  const [nav2Ready, setNav2Ready] = useState(false);
+
   // Mock Pi telemetry
   const [cpuTemp, setCpuTemp] = useState(41);
   const [batteryLevel, setBatteryLevel] = useState(98);
@@ -88,6 +91,7 @@ export default function App() {
             if (msg.is_cleaning !== undefined) setIsCleaning(msg.is_cleaning);
             if (msg.tf_tree) setTfTree(msg.tf_tree);
             if (msg.localization) setLocalization(msg.localization);
+            if (msg.nav2_ready !== undefined) setNav2Ready(msg.nav2_ready);
           } else if (msg.type === 'map') {
             if (msg.map_data) setMapData(msg.map_data);
             if (msg.map_info) setMapInfo(msg.map_info);
@@ -283,6 +287,7 @@ export default function App() {
           onSetInitPose={sendInitPose}
           onDownloadMap={downloadMap}
           apiBase={apiBase}
+          nav2Ready={nav2Ready}
         />
 
         <TelemetryPanel

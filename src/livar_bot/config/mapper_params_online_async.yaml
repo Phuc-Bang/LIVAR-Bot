@@ -27,8 +27,8 @@ slam_toolbox:
     use_response_expansion: true
 
     # Scan Matcher Parameters
-    minimum_travel_distance: 0.05
-    minimum_travel_heading: 0.05
+    minimum_travel_distance: 0.0
+    minimum_travel_heading: 0.0
     resample_threshold: 0.85
     minimum_time_interval: 0.1
     transform_timeout: 0.2

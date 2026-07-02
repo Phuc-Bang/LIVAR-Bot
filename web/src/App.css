@@ -291,6 +291,16 @@ body {
   color: var(--color-amber);
 }
 
+.map-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.map-btn:disabled:hover {
+  background: transparent;
+}
+
 .map-controls-divider {
   width: 1px;
   align-self: stretch;

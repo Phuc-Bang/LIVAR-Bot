@@ -34,9 +34,11 @@ def generate_launch_description():
     slam_config_path = os.path.join(pkg_share, 'config', 'mapper_params_online_async.yaml')
 
     # Auto-detect active LiDAR serial port
-    serial_port_path = '/dev/ttyUSB0'
-    if not os.path.exists('/dev/ttyUSB0') and os.path.exists('/dev/ttyUSB1'):
-        serial_port_path = '/dev/ttyUSB1'
+    serial_port_path = '/dev/rplidar'
+    if not os.path.exists('/dev/rplidar'):
+        serial_port_path = '/dev/ttyUSB0'
+        if not os.path.exists('/dev/ttyUSB0') and os.path.exists('/dev/ttyUSB1'):
+            serial_port_path = '/dev/ttyUSB1'
 
     # 1. Robot description / static TF tree (base_footprint -> base_link -> laser_frame ...)
     robot_state_publisher = IncludeLaunchDescription(
